@@ -12,6 +12,10 @@ DEFAULTS = {
     "poll_interval_sec": 360,
     "idle_after_sec": 180,
     "ui_scale": 0.75,
+    "pomodoro_focus_sec": 1500,
+    "pomodoro_short_break_sec": 300,
+    "pomodoro_long_break_sec": 900,
+    "pomodoro_long_break_every": 4,
 }
 
 # Previous defaults (pre reduce-capture-rates): migrated to new DEFAULTS on
@@ -20,6 +24,16 @@ _OLD_DEFAULTS = {
     "screenshot_interval_sec": 300,
     "poll_interval_sec": 5,
 }
+
+
+def merge(cfg: dict, changes: dict) -> tuple[dict, bool]:
+    """Return (new config, whether any value actually changed).
+
+    The settings screen writes config.toml only when this is True; without it a
+    duration-only edit reported "Saved" and was silently dropped.
+    """
+    new = {**cfg, **changes}
+    return new, any(cfg.get(k) != v for k, v in changes.items())
 
 DATA_DIR_ENV = "MOON_TRACKER_DATA_DIR"
 

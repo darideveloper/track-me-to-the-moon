@@ -1,6 +1,6 @@
 # Track Me to the Moon (moon-tracker v1)
 
-Simple team work tracker (Apploye-like): Start/Stop timer, active app + window title every 6 min, JPEG screenshot every ~15 min, offline SQLite queue, background upload to proprietary API.
+Simple team work tracker (Apploye-like): Start/Stop timer, pomodoro focus/break timer, active app + window title every 6 min, JPEG screenshot every ~15 min, offline SQLite queue, background upload to proprietary API.
 
 Title-only (no browser URLs). X11 recommended on Linux (Wayland blocks global window info).
 
@@ -90,6 +90,10 @@ Deleting `tracker.db` resets settings. Timing intervals stay in `config.toml`.
 screenshot_interval_sec = 900
 poll_interval_sec = 360
 idle_after_sec = 180
+pomodoro_focus_sec = 1500
+pomodoro_short_break_sec = 300
+pomodoro_long_break_sec = 900
+pomodoro_long_break_every = 4
 ```
 
 > Sparse sampling: ~10 activities/hour, ~4 screenshots/hour. Idle/activity
@@ -98,6 +102,19 @@ idle_after_sec = 180
 > start; customized values are left untouched.
 
 If no `api_base` is stored in settings, uploader just keeps queue (offline mode).
+
+## Pomodoro
+
+A compact countdown under the main clock runs a session-only focus/break
+cycle: click it to start the next focus (or break), click a running phase to
+stop it. A focus phase starts tracking (Launch); when it expires the session
+is landed, so **break time is never recorded as work**. Phases never advance
+on their own. Closing the app forgets the cycle, and nothing new is uploaded:
+focus time is ordinary tracked sessions and breaks are the gaps between them.
+
+Durations are the four `pomodoro_*` keys above, edited in minutes from the ⚙
+settings screen; changes apply from the next phase. Each phase end shows an
+in-app toast plus a best-effort desktop notification.
 
 ## Permissions
 

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import flet as ft
 
-from . import brand, config, debuglog, desktop_entry, store, sync
+from . import brand, config, debuglog, desktop_entry, notify, pomodoro, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -24,6 +24,13 @@ def format_hms(total_seconds: int) -> str:
     h, rem = divmod(total_seconds, 3600)
     m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def format_mmss(total_seconds: int) -> str:
+    """Countdown clock: minutes may pass 59 (a 90-minute focus), still MM:SS."""
+    s = max(0, int(total_seconds))
+    m, sec = divmod(s, 60)
+    return f"{m:02d}:{sec:02d}"
 
 
 def format_duration(total_seconds: float) -> str:
@@ -108,7 +115,7 @@ def layout_metrics() -> dict:
         "hint": brand.px(34),    # settings-incomplete warning + gap
         "footer": brand.px(30),  # version footer + gap
         "label": brand.px(50),   # divider + section label + gap
-        "core": brand.px(200),   # page padding + bare header + gap + track
+        "core": brand.px(232),   # page padding + header (clock + pomodoro line) + gap + track
     }
 
 
@@ -131,8 +138,9 @@ def blocks_visible(h: float, hint_needed: bool = False, metrics=None) -> dict:
     sync = avail >= m["sync"] + row
     avail -= m["sync"] if sync else 0
     hint = hint_needed and avail >= m["hint"] + row
+    # The footer never reclaims the hint's space, or it reappears while shrinking.
+    footer = (avail - (m["hint"] if hint_needed else 0)) >= m["footer"] + row
     avail -= m["hint"] if hint else 0
-    footer = avail >= m["footer"] + row
     avail -= m["footer"] if footer else 0
     label = avail >= m["label"] + row
     avail -= m["label"] if label else 0
@@ -152,6 +160,12 @@ def main(page: ft.Page, data_dir=None) -> None:
     con = store.connect(ddir / "tracker.db")
     state = {"running": False, "sid": None, "started_at": None,
              "sync_control": sync.SyncControl()}
+    pom = pomodoro.Pomodoro(
+        focus_sec=cfg.get("pomodoro_focus_sec", pomodoro.DEFAULT_FOCUS_SEC),
+        short_break_sec=cfg.get("pomodoro_short_break_sec", pomodoro.DEFAULT_SHORT_BREAK_SEC),
+        long_break_sec=cfg.get("pomodoro_long_break_sec", pomodoro.DEFAULT_LONG_BREAK_SEC),
+        long_break_every=cfg.get("pomodoro_long_break_every", pomodoro.DEFAULT_LONG_BREAK_EVERY),
+    )
     stop = threading.Event()
     closing = threading.Event()
     close_lock = threading.Lock()
@@ -181,6 +195,14 @@ def main(page: ft.Page, data_dir=None) -> None:
     timer_label = ft.Text("00:00:00", size=brand.fs(27), weight=ft.FontWeight.BOLD,
                           color=brand.MOON_WHITE, font_family="monospace",
                           text_align=ft.TextAlign.CENTER)
+    pom_label = ft.Text("", size=brand.fs(18), font_family="monospace",
+                        color=brand.DARK_MUTED, text_align=ft.TextAlign.CENTER,
+                        tooltip="Click to start or stop the pomodoro")
+    pomodoro_line = ft.Container(
+        content=pom_label,
+        padding=ft.Padding.symmetric(horizontal=brand.px(8), vertical=brand.px(1)),
+        border_radius=brand.px(8),
+    )
     status_dot = ft.Container(width=brand.px(10), height=brand.px(10),
                               border_radius=brand.px(5), bgcolor=ft.Colors.GREY)
     status_text = ft.Text("Stopped", color=brand.MOON_WHITE, size=brand.fs(12))
@@ -219,6 +241,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                     ft.Row([sync_btn, theme_btn], spacing=0)],
                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             header_hero,
+            pomodoro_line,
             sync_text,
         ], spacing=brand.px(3), horizontal_alignment=ft.CrossAxisAlignment.CENTER),
     )
@@ -323,6 +346,12 @@ def main(page: ft.Page, data_dir=None) -> None:
                                     for k in _SCALE_KEYS])
     scale_hint = ft.Text("Applies after restart", size=brand.fs(11),
                          color=brand.DARK_MUTED)
+    focus_field = ft.TextField(label="Focus (min)", dense=True)
+    short_field = ft.TextField(label="Short break (min)", dense=True)
+    long_field = ft.TextField(label="Long break (min)", dense=True)
+    every_field = ft.TextField(label="Long break every (focuses)", dense=True)
+    pomodoro_hint = ft.Text("Applies from the next phase", size=brand.fs(11),
+                            color=brand.DARK_MUTED)
     token_change_btn = ft.OutlinedButton("Change")
     save_btn = ft.FilledButton("Save")
     back_btn = ft.TextButton("‹ Back")
@@ -345,6 +374,12 @@ def main(page: ft.Page, data_dir=None) -> None:
         user_field.error_text = None
         token_field.error_text = None
         scale_dd.value = scale_pct()
+        focus_field.value = str(pom.focus_sec // 60)
+        short_field.value = str(pom.short_break_sec // 60)
+        long_field.value = str(pom.long_break_sec // 60)
+        every_field.value = str(pom.long_break_every)
+        for field in (focus_field, short_field, long_field, every_field):
+            field.error_text = None
         if s["api_token"]:
             token_state["editing"] = False
             token_field.value = "•" * 8
@@ -357,26 +392,23 @@ def main(page: ft.Page, data_dir=None) -> None:
             token_change_btn.visible = False
         settings_msg.value = ""
 
+    def show(view) -> None:
+        """Exactly one view visible, so a new screen can never leave two open."""
+        for v in (home_view, settings_view, debug_view):
+            v.visible = v is view
+        page.update()
+
     def show_settings(_=None) -> None:
         refresh_settings()
-        home_view.visible = False
-        debug_view.visible = False
-        settings_view.visible = True
-        page.update()
+        show(settings_view)
 
     def show_home(_=None) -> None:
-        settings_view.visible = False
-        debug_view.visible = False
-        home_view.visible = True
         refresh_hint()
-        page.update()
+        show(home_view)
 
     def show_debug(_=None) -> None:
-        home_view.visible = False
-        settings_view.visible = False
-        debug_view.visible = True
         refresh_debug_log()
-        page.update()
+        show(debug_view)
 
     def on_token_change(_=None) -> None:
         token_state["editing"] = True
@@ -400,20 +432,51 @@ def main(page: ft.Page, data_dir=None) -> None:
             settings_msg.value = "Fix the highlighted fields."
             page.update()
             return
+
+        def checked(field, low: int, high: int) -> int | None:
+            try:
+                value = int((field.value or "").strip())
+            except ValueError:
+                value = None
+            ok = value is not None and low <= value <= high
+            field.error_text = None if ok else f"{low}-{high}"
+            return value
+
+        focus_min = checked(focus_field, 1, 180)
+        short_min = checked(short_field, 1, 60)
+        long_min = checked(long_field, 1, 120)
+        every = checked(every_field, 2, 8)
+        if None in (focus_min, short_min, long_min, every):
+            settings_msg.value = "Fix the highlighted fields."
+            page.update()
+            return
+
+        new_scale = int(scale_dd.value or "75") / 100
+        scale_changed = new_scale != cfg.get("ui_scale")
+        values = {
+            "ui_scale": new_scale,
+            "pomodoro_focus_sec": focus_min * 60,
+            "pomodoro_short_break_sec": short_min * 60,
+            "pomodoro_long_break_sec": long_min * 60,
+            "pomodoro_long_break_every": every,
+        }
+        new_cfg, config_changed = config.merge(cfg, values)
+        if config_changed:
+            try:
+                config.save(new_cfg)
+                cfg.clear()
+                cfg.update(new_cfg)  # worker threads hold this dict; mutate in place
+            except Exception:
+                settings_msg.value = "Not saved (config write failed)."
+                page.update()
+                return
+        pom.configure(values["pomodoro_focus_sec"], values["pomodoro_short_break_sec"],
+                      values["pomodoro_long_break_sec"], values["pomodoro_long_break_every"])
+        refresh_pomodoro()
         store.set_setting(con, "api_base", base)
         store.set_setting(con, "user_id", user)
         if token_state["editing"]:
             store.set_setting(con, "api_token", token)
-        new_scale = int(scale_dd.value or "75") / 100
-        scale_changed = new_scale != cfg.get("ui_scale")
-        if scale_changed:
-            try:
-                config.save({**cfg, "ui_scale": new_scale})
-                cfg["ui_scale"] = new_scale
-            except Exception:
-                settings_msg.value = "Scale not saved (config write failed)."
-                page.update()
-                return
         refresh_settings()
         refresh_hint()
         settings_msg.value = ("Saved ✓ — restart to apply the new size"
@@ -618,6 +681,42 @@ def main(page: ft.Page, data_dir=None) -> None:
     clear_btn.on_click = on_clear
     show_more_btn.on_click = on_show_more
 
+    # --- Pomodoro: one tappable line under the clock; tracking follows focus ---
+    def refresh_pomodoro() -> None:
+        phase = pom.phase
+        if phase == pomodoro.FOCUS:
+            pom_label.value = f"Focus {format_mmss(pom.remaining())}"
+            pom_label.color = brand.ACCENT_SKY
+        elif phase != pomodoro.IDLE:
+            pom_label.value = f"Break {format_mmss(pom.remaining())}"
+            pom_label.color = brand.ACCENT_SKY
+        elif pom.last_event == pomodoro.FOCUS_DONE:
+            pom_label.value = f"▸ Break {format_mmss(pom.next_break_sec())}"
+            pom_label.color = brand.DARK_MUTED
+        else:
+            pom_label.value = f"▸ Focus {format_mmss(pom.focus_sec)}"
+            pom_label.color = brand.DARK_MUTED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def on_pomodoro_click(_=None) -> None:
+        if pom.phase != pomodoro.IDLE:
+            on_stop()  # a focus Land aborts it; a break was not running anyway
+            pom.stop()
+        elif pom.last_event == pomodoro.FOCUS_DONE:
+            if state["running"]:
+                on_stop()
+            pom.start_break()
+        else:
+            on_start()
+            if state["running"]:  # the settings gate may have refused the start
+                pom.start_focus()
+        refresh_pomodoro()
+
+    pomodoro_line.on_click = on_pomodoro_click
+
     home_view = ft.Column([], visible=True)
     settings_view = ft.Column([], visible=False)
     debug_view = ft.Column([], visible=False)
@@ -668,12 +767,16 @@ def main(page: ft.Page, data_dir=None) -> None:
         state["sid"] = store.start_session(con, ts)
         state["started_at"] = _parse(ts)
         state["running"] = True
+        if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+            pom.stop()  # working through a break ends the cycle: tracking wins
         set_ui(True)
         refresh_history()
 
     def on_stop(_=None) -> None:
         if not state["running"]:
             return
+        if pom.phase == pomodoro.FOCUS:
+            pom.stop()  # manual Land aborts the focus; expiry already left idle
         try:
             store.end_session(con, state["sid"], _now())
         except Exception:
@@ -699,6 +802,18 @@ def main(page: ft.Page, data_dir=None) -> None:
             elapsed = (datetime.now(timezone.utc) - state["started_at"]).total_seconds()
             timer_label.value = format_hms(elapsed)
             page.update()
+        event = pom.tick()
+        if event == pomodoro.FOCUS_DONE:
+            _snack(page, "Focus done — take a break")
+            notify.send(con, "pomodoro", brand.DISPLAY_NAME,
+                        "Focus done — take a break", force=True)
+            on_stop()  # closing the session is what keeps break time out of reports
+        elif event == pomodoro.BREAK_DONE:
+            _snack(page, "Break over — start the next focus")
+            notify.send(con, "pomodoro", brand.DISPLAY_NAME,
+                        "Break over — start the next focus", force=True)
+        if event or pom.phase != pomodoro.IDLE:
+            refresh_pomodoro()
         if tick % 5 == 0:
             refresh_history()
         if tick % 2 == 0:
@@ -786,10 +901,15 @@ def main(page: ft.Page, data_dir=None) -> None:
                alignment=ft.MainAxisAlignment.START),
         ft.Card(content=ft.Container(
             padding=brand.px(12),
-            content=ft.Column([base_field, user_field, token_field, scale_dd,
-                               scale_hint,
+            content=ft.Column([base_field, user_field, token_field,
                                ft.Row([token_change_btn],
                                       alignment=ft.MainAxisAlignment.END),
+                               scale_dd, scale_hint,
+                               ft.Divider(),
+                               ft.Text("Pomodoro", size=brand.fs(12),
+                                       weight=ft.FontWeight.BOLD),
+                               focus_field, short_field, long_field, every_field,
+                               pomodoro_hint,
                                ft.Row([save_btn],
                                       alignment=ft.MainAxisAlignment.CENTER),
                                settings_msg], spacing=brand.px(8)),
@@ -866,6 +986,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     refresh_sync_control()
     refresh_hint()
     refresh_history()
+    refresh_pomodoro()
     apply_layout(page.height)
     ticker_task = page.run_task(ticker)
 

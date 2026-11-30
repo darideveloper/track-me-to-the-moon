@@ -68,11 +68,12 @@ def _send_desktop(title: str, message: str) -> bool:
     return False
 
 
-def send(con, kind: str, title: str, message: str) -> bool:
-    """Toast at most once/day per kind. Returns True if a toast was attempted."""
-    if not should_notify(con, kind):
-        return False
-    mark_notified(con, kind)
+def send(con, kind: str, title: str, message: str, force: bool = False) -> bool:
+    """Toast at most once/day per kind. `force` skips that for phase timers."""
+    if not force:
+        if not should_notify(con, kind):
+            return False
+        mark_notified(con, kind)
     try:
         _send_desktop(title, message)
     except Exception:

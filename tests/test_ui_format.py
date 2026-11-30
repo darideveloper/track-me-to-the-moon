@@ -22,6 +22,14 @@ def test_format_hms():
     assert ui.format_hms(-5) == "00:00:00"
 
 
+def test_format_mmss():
+    assert ui.format_mmss(0) == "00:00"
+    assert ui.format_mmss(59) == "00:59"
+    assert ui.format_mmss(1500) == "25:00"
+    assert ui.format_mmss(3661) == "61:01"
+    assert ui.format_mmss(-3) == "00:00"
+
+
 def test_format_duration():
     assert ui.format_duration(5400) == "1h 30m"
     assert ui.format_duration(2700) == "45m"
@@ -67,14 +75,17 @@ def test_format_session_row_running():
 def test_blocks_visible_sheds_decorations_before_history():
     from moon_tracker import ui
 
-    full = ui.blocks_visible(420, hint_needed=True)
+    m = ui.layout_metrics()
+    full_h = m["core"] + m["sync"] + m["hint"] + m["footer"] + m["label"] + 3 * m["row"]
+    full = ui.blocks_visible(full_h, hint_needed=True)
     assert full["history"] and full["rows"] >= 3
     assert full["history_header"] and full["footer"] and full["hint"] and full["sync"]
 
-    assert ui.blocks_visible(220, hint_needed=True)["footer"] is False
-    assert ui.blocks_visible(220, hint_needed=True)["hint"] is False
-    assert ui.blocks_visible(220, hint_needed=True)["history"] is True
-    assert ui.blocks_visible(170, hint_needed=True)["history"] is False
+    one_row = ui.blocks_visible(m["core"] + m["row"], hint_needed=True)
+    assert one_row["footer"] is False
+    assert one_row["hint"] is False
+    assert one_row["history"] is True
+    assert ui.blocks_visible(m["core"], hint_needed=True)["history"] is False
 
 
 def test_blocks_visible_is_monotonic_and_whole_rows():
