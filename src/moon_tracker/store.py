@@ -135,6 +135,29 @@ def list_sessions(con: sqlite3.Connection, limit: int = 10):
         ).fetchall()
 
 
+def worked_seconds_today(con: sqlite3.Connection, now: datetime | None = None) -> int:
+    """Tracked seconds inside the local calendar day of `now`, clipped at midnight.
+
+    A session crossing local midnight contributes only the part that falls
+    inside the day; an open session counts up to `now`.
+    """
+    now = now or datetime.now(timezone.utc)
+    day_start = (now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+                 .astimezone(timezone.utc))
+    with _LOCK:
+        rows = con.execute(
+            "SELECT started_at, ended_at FROM sessions"
+            " WHERE ended_at IS NULL OR ended_at >= ?",
+            (day_start.isoformat(),),
+        ).fetchall()
+    total = 0.0
+    for started, ended in rows:
+        start = max(datetime.fromisoformat(started), day_start)
+        end = min(datetime.fromisoformat(ended) if ended else now, now)
+        total += max(0.0, (end - start).total_seconds())
+    return int(total)
+
+
 def pending_sessions(con: sqlite3.Connection, limit: int = 100):
     with _LOCK:
         return con.execute(

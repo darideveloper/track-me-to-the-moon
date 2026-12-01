@@ -1,6 +1,31 @@
+from datetime import datetime, timedelta, timezone
+
 from moon_tracker import store
 
 import pytest
+
+
+def test_worked_seconds_today_clips_at_midnight(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    local_midnight = datetime(2026, 7, 10)  # naive = local wall time, a DST-free day
+    now = local_midnight.replace(hour=12).astimezone(timezone.utc)
+
+    def at(hours: int, minutes: int = 0) -> str:
+        stamp = local_midnight + timedelta(hours=hours, minutes=minutes)
+        return stamp.astimezone(timezone.utc).isoformat()
+
+    # yesterday 23:20 -> today 00:20: only the 20 minutes after midnight count
+    con.execute("INSERT INTO sessions(started_at, ended_at) VALUES (?,?)",
+                (at(-1, 40), at(0, 20)))
+    # today 08:00 -> 08:30
+    con.execute("INSERT INTO sessions(started_at, ended_at) VALUES (?,?)",
+                (at(8), at(8, 30)))
+    # open session 11:50 -> now
+    con.execute("INSERT INTO sessions(started_at) VALUES (?)", (at(11, 50),))
+    con.commit()
+
+    assert store.worked_seconds_today(con, now) == 20 * 60 + 30 * 60 + 10 * 60
+    con.close()
 
 
 def test_session_roundtrip(tmp_path):

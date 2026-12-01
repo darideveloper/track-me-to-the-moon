@@ -115,7 +115,7 @@ def layout_metrics() -> dict:
         "hint": brand.px(34),    # settings-incomplete warning + gap
         "footer": brand.px(30),  # version footer + gap
         "label": brand.px(50),   # divider + section label + gap
-        "core": brand.px(232),   # page padding + header (clock + pomodoro line) + gap + track
+        "core": brand.px(250),   # padding + header (clock + today label + pomodoro) + gap + track
     }
 
 
@@ -164,8 +164,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     brand.set_scale(cfg.get("ui_scale", brand.UI_SCALE))
     metrics = layout_metrics()
     con = store.connect(ddir / "tracker.db")
-    state = {"running": False, "sid": None, "started_at": None,
-             "sync_control": sync.SyncControl()}
+    state = {"running": False, "sid": None, "sync_control": sync.SyncControl()}
     pom = pomodoro.Pomodoro(
         focus_sec=cfg.get("pomodoro_focus_sec", pomodoro.DEFAULT_FOCUS_SEC),
         short_break_sec=cfg.get("pomodoro_short_break_sec", pomodoro.DEFAULT_SHORT_BREAK_SEC),
@@ -198,9 +197,16 @@ def main(page: ft.Page, data_dir=None) -> None:
                           text_align=ft.TextAlign.CENTER)
     stars = ft.Text("✦   ·   ✦   ·   ✦", size=brand.fs(10), color=brand.NIGHT_STAR,
                     text_align=ft.TextAlign.CENTER)
-    timer_label = ft.Text("00:00:00", size=brand.fs(27), weight=ft.FontWeight.BOLD,
+    timer_label = ft.Text(format_hms(store.worked_seconds_today(con)),
+                          size=brand.fs(27), weight=ft.FontWeight.BOLD,
                           color=brand.MOON_WHITE, font_family="monospace",
+                          text_align=ft.TextAlign.CENTER,
+                          tooltip="Total tracked today")
+    today_label = ft.Text("today", size=brand.fs(9), color=brand.DARK_MUTED,
                           text_align=ft.TextAlign.CENTER)
+    timer_block = ft.Column([timer_label, today_label], spacing=brand.px(1),
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER)
     pom_label = ft.Text("", size=brand.fs(18), font_family="monospace",
                         color=brand.DARK_MUTED, text_align=ft.TextAlign.CENTER,
                         tooltip="Click to start or stop the pomodoro")
@@ -234,7 +240,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                               **_hdr_icon)
     # Row 2: moon + timer + status share one line (was three stacked rows).
     header_hero = ft.Row(
-        [header_moon, timer_label,
+        [header_moon, timer_block,
          ft.Row([status_dot, status_text], spacing=brand.px(5),
                 alignment=ft.MainAxisAlignment.CENTER)],
         alignment=ft.MainAxisAlignment.CENTER, spacing=brand.px(8),
@@ -768,10 +774,8 @@ def main(page: ft.Page, data_dir=None) -> None:
             status_text.value = "Set up settings first (⚙)"
             show_settings()
             return
-        timer_label.value = "00:00:00"
         ts = _now()
         state["sid"] = store.start_session(con, ts)
-        state["started_at"] = _parse(ts)
         state["running"] = True
         if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
             pom.stop()  # working through a break ends the cycle: tracking wins
@@ -788,7 +792,6 @@ def main(page: ft.Page, data_dir=None) -> None:
         except Exception:
             pass
         state["running"] = False
-        state["started_at"] = None
         set_ui(False)
         refresh_history()
 
@@ -804,9 +807,11 @@ def main(page: ft.Page, data_dir=None) -> None:
     def on_tick(tick: int) -> None:
         # ponytail: single UI-update point on the page event loop (Flet 1.x
         # page.run_task). Raw threads + page.update() queue/delay updates.
-        if state["running"] and state["started_at"] is not None:
-            elapsed = (datetime.now(timezone.utc) - state["started_at"]).total_seconds()
-            timer_label.value = format_hms(elapsed)
+        if closing.is_set():
+            return
+        text = format_hms(store.worked_seconds_today(con))
+        if text != timer_label.value:  # idle ticks: one cheap query, no repaint
+            timer_label.value = text
             page.update()
         event = pom.tick()
         if event == pomodoro.FOCUS_DONE:

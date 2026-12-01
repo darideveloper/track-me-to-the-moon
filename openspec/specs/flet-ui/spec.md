@@ -1,23 +1,28 @@
 ## Requirements
 
-### Requirement: Live timer display
+### Requirement: Today's total display
 
-The system SHALL display the current session elapsed time as `HH:MM:SS`, updating every second while recording, and `00:00:00` when stopped.
+The system SHALL display the total tracked time for the local calendar day as `HH:MM:SS`, updated every second, under a muted `today` label. The total SHALL include the open session up to now, SHALL count a session that crosses local midnight only for the part that falls inside the day, and SHALL reset to `00:00:00` at local midnight.
 
-#### Scenario: Timer ticks while recording
+#### Scenario: Total keeps climbing across a Launch
 
-- **WHEN** the user clicks Start and 3 seconds elapse
-- **THEN** the timer shows `00:00:03` (within 1s tolerance)
+- **WHEN** 30 minutes are already tracked today and the user taps Launch
+- **THEN** the number shows `00:30:00` and climbs, instead of resetting to `00:00:00` (within 1s tolerance)
 
-#### Scenario: Timer freezes on Stop
+#### Scenario: Total survives Land
 
-- **WHEN** the user clicks Stop
-- **THEN** the timer freezes at its final value and the status shows Stopped
+- **WHEN** the user taps Land
+- **THEN** the number keeps today's total and stops changing, the status shows Stopped, and the closed session's own duration shows in the first history row
 
-#### Scenario: Timer resets on next Start
+#### Scenario: Total clips at local midnight
 
-- **WHEN** the user clicks Start after a previous session
-- **THEN** the timer resets to `00:00:00` and starts ticking
+- **WHEN** a session started yesterday is still recording across local midnight
+- **THEN** the number drops to the time recorded since midnight, not the whole session
+
+#### Scenario: Total is restored on restart
+
+- **WHEN** the app starts after a restart later the same day
+- **THEN** the number shows the time already tracked today instead of `00:00:00`
 
 ### Requirement: Start and Stop controls
 
@@ -107,7 +112,7 @@ The system SHALL display the runtime version string as a small footer/status lin
 #### Scenario: Footer shows current version
 
 - **WHEN** the user opens the tracker window inside the repo
-- **THEN** a footer line shows the version string (e.g. `main@a1b2c3d 2026-09-29`) without altering timer, history, or settings behavior
+- **THEN** a footer line shows the version string (e.g. `main@a1b2c3d 2026-09-29`) without altering today's total, history, or settings behavior
 
 #### Scenario: Footer degrades gracefully
 
@@ -117,11 +122,11 @@ The system SHALL display the runtime version string as a small footer/status lin
 #### Scenario: Dev footer shows data dir
 
 - **WHEN** the user opens the tracker window with `--data-dir dev-data`
-- **THEN** the footer line shows `<version> · <absolute path to dev-data>` without altering timer, history, or settings behavior
+- **THEN** the footer line shows `<version> · <absolute path to dev-data>` without altering today's total, history, or settings behavior
 
 ### Requirement: URL recording toggle in settings
 
-The system SHALL show a small URL-recording toggle button in the settings view (default ON) that persists immediately and takes effect on the next collector poll without restart, without changing timer, toggle-launch, or history behavior.
+The system SHALL show a small URL-recording toggle button in the settings view (default ON) that persists immediately and takes effect on the next collector poll without restart, without changing today's total, toggle-launch, or history behavior.
 
 #### Scenario: Toggle round-trips
 
