@@ -6,3 +6,8 @@ Shipped: the hero counter shows today's tracked time (`HH:MM:SS`, local midnight
 ## retire-openspec — 2026-12-01
 Shipped: folded 70 requirements into `docs/records/spec.md` (75 bullets, 17 capabilities) plus the pomodoro section OpenSpec never covered, removed `openspec/` and its 10 agent shims, and anchored the repo with the daridev block — `c05d2ed`, merged to `main`, 113 tests green.
 Decided: docs/decisions/0001-retire-openspec.md
+
+## focus-audio-toasts — 2026-12-01
+Shipped: 25 hand-verified CC0 / CC BY focus tracks behind a checked catalogue, the missing-extra warning for real OS toasts, and the clock-off settings gate — `1d2d82e`, merged to `main`, 161 tests green, re-review passed locally.
+Decided: docs/decisions/0002-bundled-music-licensing.md
+
