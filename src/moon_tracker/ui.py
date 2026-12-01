@@ -176,6 +176,21 @@ def track_geometry() -> dict:
             "knob_left": pd, "knob_mid": (tw - kn) // 2, "knob_right": tw - kn - pd}
 
 
+def pomodoro_fields_state(clock_on: bool) -> dict:
+    """Settings gate: clock off hides the timings and greys the cue switches.
+
+    The four duration fields are inert in that mode and their values are not
+    validated on save, so they must not be on screen where an error could be
+    shown next to a field the user cannot see.
+    """
+    return {
+        "durations_visible": clock_on,
+        "hint_visible": clock_on,
+        "cues_disabled": not clock_on,
+        "off_note_visible": not clock_on,
+    }
+
+
 def layout_metrics(pomodoro: bool = True) -> dict:
     """Vertical budget in current-scale px. Call after brand.set_scale().
 
@@ -481,6 +496,10 @@ def main(page: ft.Page, data_dir=None) -> None:
     music_field = ft.TextField(label="Music folder (blank = bundled tracks)", dense=True)
     pomodoro_hint = ft.Text("Durations apply from the next phase · the rest is immediate",
                             size=brand.fs(11), color=brand.DARK_MUTED)
+    off_note = ft.Text("Clock off — durations and cues are inactive",
+                       size=brand.fs(11), color=brand.DARK_MUTED, visible=False)
+    durations_box = (focus_field, short_field, long_field, every_field)
+    cues_box = (sound_sw, flash_sw)
     token_change_btn = ft.OutlinedButton("Change")
     save_btn = ft.FilledButton("Save")
     back_btn = ft.TextButton("‹ Back")
@@ -495,6 +514,16 @@ def main(page: ft.Page, data_dir=None) -> None:
             raw = round(brand.UI_SCALE * 100)
         return min(_SCALE_KEYS, key=lambda k: abs(int(k) - raw))
 
+    def apply_pomodoro_gate() -> None:
+        """Match the form to the gate: hidden timings, greyed cues, one note."""
+        state = pomodoro_fields_state(bool(clock_sw.value))
+        for field in durations_box:
+            field.visible = state["durations_visible"]
+        for cue in cues_box:
+            cue.disabled = state["cues_disabled"]
+        pomodoro_hint.visible = state["hint_visible"]
+        off_note.visible = state["off_note_visible"]
+
     def refresh_settings() -> None:
         s = current_settings()
         base_field.value = s["api_base"]
@@ -508,6 +537,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         long_field.value = str(pom.long_break_sec // 60)
         every_field.value = str(pom.long_break_every)
         clock_sw.value = clock_on()
+        apply_pomodoro_gate()
         sound_sw.value = bool(cfg.get("pomodoro_sound", True))
         flash_sw.value = bool(cfg.get("pomodoro_flash", True))
         music_sw.value = bool(cfg.get("music_enabled", False))
@@ -545,6 +575,11 @@ def main(page: ft.Page, data_dir=None) -> None:
         refresh_debug_log()
         show(debug_view)
 
+    def on_clock_toggle(_=None) -> None:
+        """Preview the gate immediately, without waiting for Save."""
+        apply_pomodoro_gate()
+        page.update()
+
     def on_token_change(_=None) -> None:
         token_state["editing"] = True
         token_field.value = ""
@@ -578,24 +613,39 @@ def main(page: ft.Page, data_dir=None) -> None:
             field.error_text = None if ok else f"{low}-{high}"
             return value
 
-        focus_min = checked(focus_field, 1, 180)
-        short_min = checked(short_field, 1, 60)
-        long_min = checked(long_field, 1, 120)
-        every = checked(every_field, 2, 8)
-        if None in (focus_min, short_min, long_min, every):
-            settings_msg.value = "Fix the highlighted fields."
-            page.update()
-            return
+        if bool(clock_sw.value):
+            focus_min = checked(focus_field, 1, 180)
+            short_min = checked(short_field, 1, 60)
+            long_min = checked(long_field, 1, 120)
+            every = checked(every_field, 2, 8)
+            if None in (focus_min, short_min, long_min, every):
+                settings_msg.value = "Fix the highlighted fields."
+                page.update()
+                return
+            durations = {
+                "pomodoro_focus_sec": focus_min * 60,
+                "pomodoro_short_break_sec": short_min * 60,
+                "pomodoro_long_break_sec": long_min * 60,
+                "pomodoro_long_break_every": every,
+            }
+        else:
+            # The fields are hidden and inert; a value left in them must never
+            # reach the config or block the save.
+            for field in durations_box:
+                field.error_text = None
+            durations = {
+                "pomodoro_focus_sec": pom.focus_sec,
+                "pomodoro_short_break_sec": pom.short_break_sec,
+                "pomodoro_long_break_sec": pom.long_break_sec,
+                "pomodoro_long_break_every": pom.long_break_every,
+            }
 
         new_scale = int(scale_dd.value or "75") / 100
         scale_changed = new_scale != cfg.get("ui_scale")
         values = {
             "ui_scale": new_scale,
             "pomodoro_clock": bool(clock_sw.value),
-            "pomodoro_focus_sec": focus_min * 60,
-            "pomodoro_short_break_sec": short_min * 60,
-            "pomodoro_long_break_sec": long_min * 60,
-            "pomodoro_long_break_every": every,
+            **durations,
             "pomodoro_sound": bool(sound_sw.value),
             "pomodoro_flash": bool(flash_sw.value),
             "music_enabled": bool(music_sw.value),
@@ -640,6 +690,8 @@ def main(page: ft.Page, data_dir=None) -> None:
     back_btn.on_click = show_home
     token_change_btn.on_click = on_token_change
     save_btn.on_click = on_save
+    clock_sw.on_change = on_clock_toggle
+    apply_pomodoro_gate()  # the tree is consistent before the first show_settings
 
     def on_theme_toggle(_=None) -> None:
         if page.theme_mode == ft.ThemeMode.DARK:
@@ -1094,6 +1146,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                                focus_field, short_field, long_field, every_field,
                                sound_sw, flash_sw,
                                pomodoro_hint,
+                               off_note,
                                ft.Divider(),
                                ft.Text("Music", size=brand.fs(12),
                                        weight=ft.FontWeight.BOLD),

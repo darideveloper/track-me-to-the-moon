@@ -84,7 +84,11 @@ function Invoke-Tracker {
         Write-Output "[moon-tracker] Windows may show a firewall prompt for the tracker window - this is expected."
     }
 
-    Invoke-Uv @("sync", "--frozen")
+    Invoke-Uv @("sync", "--frozen", "--extra", "notifications")
+    if ($script:LastUvExitCode -ne 0) {
+        Write-Warning "[moon-tracker] Desktop notifications unavailable; continuing without them."
+        Invoke-Uv @("sync", "--frozen")
+    }
     if ($script:LastUvExitCode -ne 0) {
         throw "[moon-tracker] Dependency sync failed. Check your connection and run again."
     }

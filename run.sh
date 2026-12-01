@@ -86,9 +86,12 @@ fi
 # the same env; without --python, uv picks its own per machine.
 SYNC_ARGS=(--frozen)
 [ -n "$PY" ] && SYNC_ARGS+=(--python "$PY")
-uv sync "${SYNC_ARGS[@]}" || {
-  echo "[moon-tracker] Dependency sync failed. Check your connection and re-run." >&2
-  exit 1
+uv sync "${SYNC_ARGS[@]}" --extra notifications || {
+  echo "[moon-tracker] Desktop notifications unavailable; continuing without them." >&2
+  uv sync "${SYNC_ARGS[@]}" || {
+    echo "[moon-tracker] Dependency sync failed. Check your connection and re-run." >&2
+    exit 1
+  }
 }
 
 if ! uv run --frozen python -c "import Xlib" 2>/dev/null; then

@@ -64,7 +64,7 @@ uses `<repo>/dev-data/tracker.db` + `<repo>/dev-data/shots/` with its own settin
 The window title + footer show `[🧪 …]` plus the path so prod and dev are unmistakable.
 `dev-data/` is git-ignored; never run `git clean -fdx` without `-n` first (it deletes ignored dirs).
 
-Contributors: `uv sync --frozen --extra dev` then `uv run --frozen --extra dev pytest` to run the test suite.
+Contributors: `uv sync --frozen --extra dev --extra notifications` then `uv run --frozen --extra dev pytest` to run the test suite.
 
 Config, data, and shots dirs are auto-created on first start.
 
@@ -145,8 +145,26 @@ A phase end is hard to miss even with the window covered:
   short cycle, never moving the layout. `pomodoro_flash = false` turns it off.
 - **Snack:** the toast carries a moon/sun icon and stays for 6 seconds.
 
-The desktop notification is still attempted, but it depends on an OS backend
-that many Linux desktops do not provide; the chime is what actually plays.
+### Desktop notification
+
+A phase end and a sync failure also try a real OS toast, from the optional
+`notifications` extra that the launchers sync by default:
+
+```
+uv sync --frozen --extra notifications
+# or, from pip:
+pip install -e '.[notifications]'
+```
+
+Without the extra the app runs normally and the chime plus the snack are the
+cue. What the desktop needs varies:
+
+- **Linux** — a notification daemon. GNOME, KDE and most desktops have one; a
+  bare window manager or an SSH session does not.
+- **macOS** — a signed Python or app bundle. A homebrew Python cannot show
+  notifications; the python.org framework can.
+- **Windows** — 10 build 10240 or newer, with the `winrt` wheels the extra
+  pulls in.
 
 ## Background music
 
@@ -158,9 +176,14 @@ Shuffle is taken from, in order:
 1. `music_dir` — a folder (or a single file) of your own `.ogg`, `.mp3`,
    `.flac` or `.wav` tracks. Relative paths resolve from the working
    directory.
-2. `assets/music/` — three bundled CC0 space-ambient tracks (see
-   `assets/music/CREDITS.md` for authors, sources and licences).
+2. `assets/music/` — 25 bundled CC0 / CC BY space-ambient tracks (see
+   `assets/music/CREDITS.md` for authors, sources and licences, and
+   `assets/music/catalog.toml` for the machine-readable licence record).
 3. a generated drone, if neither of the above has anything playable.
+
+The catalogue is enforced: `python tools/check_music.py` proves that every file
+has a row, an allowed licence, a credit and a mono 44.1 kHz encode, and the
+test suite runs it.
 
 Tracks are shuffled with no back-to-back repeat and reshuffle when the list is
 exhausted; a file that will not decode is skipped. `music_volume` (0-1, default

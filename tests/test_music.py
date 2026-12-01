@@ -55,7 +55,7 @@ def test_every_bundled_track_is_credited():
     credits = (folder / "CREDITS.md").read_text()
     tracks = sorted(p.name for p in folder.glob("*.ogg"))
 
-    assert len(tracks) >= 3
+    assert len(tracks) >= 20
     for name in tracks:
         assert name in credits, f"{name} is bundled but not in CREDITS.md"
 
@@ -65,4 +65,4 @@ def test_bundled_tracks_resolve_when_no_folder_is_set():
 
     got = music.resolve("", brand.asset_path("music"))
 
-    assert len(got) >= 3
+    assert len(got) >= 20

@@ -21,6 +21,8 @@ worktracker = "moon_tracker.app:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# OS toasts. 6.2.0 still supports Python 3.10; 6.3 requires 3.11.
+notifications = ["desktop-notifier==6.2.0"]
 
 [build-system]
 requires = ["setuptools>=61"]

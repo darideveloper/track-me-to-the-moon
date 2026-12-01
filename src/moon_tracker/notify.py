@@ -1,15 +1,23 @@
-"""Failure toasts, throttled to once per calendar day per kind.
+"""OS toasts, throttled to once per calendar day per kind.
 
-Spike (2026-09-28, this venv): `desktop_notifier` and `plyer` NOT installed,
-`pystray` available. So: no new hard dependency; try optional backends in
-order desktop-notifier -> plyer -> pystray -> logging fallback.
+`desktop-notifier` lives in the optional `notifications` extra: with it, a phase
+end or a sync failure reaches the desktop; without it the in-app snack is the
+only cue and the reason is logged once, never raised into a timer tick.
+
+Every call builds its own `DesktopNotifierSync`: that class wraps an event
+loop, so one shared instance would be unsafe across the timer thread and the
+sync worker, and toasts are rare enough that a fresh connection costs nothing.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
 
+from . import brand
+
 log = logging.getLogger("moon_tracker.notify")
+
+_missing_logged = False
 
 
 def _today() -> str:
@@ -35,37 +43,21 @@ def mark_notified(con, kind: str) -> None:
 
 
 def _send_desktop(title: str, message: str) -> bool:
+    """One toast; False when the extra is absent or the platform refuses it."""
+    global _missing_logged
     try:
-        from desktop_notifier import DesktopNotifier  # type: ignore
-
-        DesktopNotifier().send_sync(title=title, message=message)
-        return True
-    except Exception:
-        pass
+        from desktop_notifier import DesktopNotifierSync  # type: ignore
+    except Exception as exc:
+        if not _missing_logged:
+            _missing_logged = True
+            log.info("toasts off: desktop-notifier is not installed (%s)", exc)
+        return False
     try:
-        from plyer import notification  # type: ignore
-
-        notification.notify(title=title, message=message, app_name="Track Me to the Moon")
+        DesktopNotifierSync(app_name=brand.DISPLAY_NAME).send(title=title, message=message)
         return True
-    except Exception:
-        pass
-    try:
-        import pystray  # type: ignore
-        from PIL import Image  # type: ignore
-
-        icon = pystray.Icon(
-            "moon-tracker-toast", Image.new("RGB", (64, 64), "grey"), "Track Me to the Moon"
-        )
-        icon.notify(message, title)
-        try:
-            icon.stop()
-        except Exception:
-            pass
-        return True
-    except Exception:
-        pass
-    log.warning("sync notification (no toast backend): %s: %s", title, message)
-    return False
+    except Exception as exc:
+        log.warning("toast failed: %s", exc)
+        return False
 
 
 def send(con, kind: str, title: str, message: str, force: bool = False) -> bool:

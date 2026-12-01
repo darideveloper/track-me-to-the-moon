@@ -1,0 +1,181 @@
+# Bundled focus music: the licence record for assets/music/.
+#
+# Only CC0-1.0 or CC-BY-4.0 may be listed. Every .ogg in the folder needs a row
+# here and a row in CREDITS.md; `python tools/check_music.py` proves it.
+# Read the licence from the item's licenseurl, never from a subject tag, and
+# never bundle a "vinyl rip" or a mix of other artists' tracks.
+
+[[track]]
+file = "automatics-01-distant.ogg"
+title = "Distant"
+artist = "Automatics"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/yarn016"
+
+[[track]]
+file = "automatics-02-manipulate-the-world.ogg"
+title = "Manipulate the World"
+artist = "Automatics"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/yarn016"
+
+[[track]]
+file = "automatics-03-closing-my-eyes.ogg"
+title = "Closing My Eyes"
+artist = "Automatics"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/yarn016"
+
+[[track]]
+file = "darkstar-01-andromedans.ogg"
+title = "Andromedans"
+artist = "Darkstar83"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/darkstar-83-final-destination202511"
+
+[[track]]
+file = "darkstar-02-final-destination.ogg"
+title = "Final Destination"
+artist = "Darkstar83"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/darkstar-83-final-destination202511"
+
+[[track]]
+file = "darkstar-03-black-holes.ogg"
+title = "Black Holes"
+artist = "Darkstar83"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/darkstar-83-final-destination202511"
+
+[[track]]
+file = "darkstar-04-otherworld-organism.ogg"
+title = "Otherworld Organism"
+artist = "Darkstar83"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/darkstar-83-final-destination202511"
+
+[[track]]
+file = "denight-01-new-horizons.ogg"
+title = "New Horizons"
+artist = "Marcus Denight"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/marcus-denight-legends-of-imminent"
+
+[[track]]
+file = "denight-02-edge-of-oblivion.ogg"
+title = "Edge of Oblivion"
+artist = "Marcus Denight"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/marcus-denight-legends-of-imminent"
+
+[[track]]
+file = "denight-03-my-ambient-sadness.ogg"
+title = "My Ambient Sadness"
+artist = "Marcus Denight"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/marcus-denight-legends-of-imminent"
+
+[[track]]
+file = "denight-04-my-promised-land.ogg"
+title = "My Promised Land"
+artist = "Marcus Denight"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/marcus-denight-legends-of-imminent"
+
+[[track]]
+file = "denight-05-ambient-dream-of-winter.ogg"
+title = "Ambient Dream of Winter"
+artist = "Marcus Denight"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/marcus-denight-legends-of-imminent"
+
+[[track]]
+file = "hint-01-lost-city.ogg"
+title = "Lost City"
+artist = "Randy Thurman"
+license = "CC0-1.0"
+source = "https://archive.org/details/HintByRandyThurman"
+
+[[track]]
+file = "hint-02-night-watchman.ogg"
+title = "Night Watchman"
+artist = "Randy Thurman"
+license = "CC0-1.0"
+source = "https://archive.org/details/HintByRandyThurman"
+
+[[track]]
+file = "hint-03-machine-code.ogg"
+title = "Machine Code"
+artist = "Randy Thurman"
+license = "CC0-1.0"
+source = "https://archive.org/details/HintByRandyThurman"
+
+[[track]]
+file = "hint-04-ghost-song.ogg"
+title = "Ghost Song"
+artist = "Randy Thurman"
+license = "CC0-1.0"
+source = "https://archive.org/details/HintByRandyThurman"
+
+[[track]]
+file = "hint-05-intent.ogg"
+title = "Intent"
+artist = "Randy Thurman"
+license = "CC0-1.0"
+source = "https://archive.org/details/HintByRandyThurman"
+
+[[track]]
+file = "nigell-01-sleepy-ocean.ogg"
+title = "Sleepy Ocean"
+artist = "Derek Nigell"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/derek-nigell-distant-ocean"
+
+[[track]]
+file = "nigell-02-waves-and-blue.ogg"
+title = "Waves and Blue"
+artist = "Derek Nigell"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/derek-nigell-distant-ocean"
+
+[[track]]
+file = "nigell-03-the-parting.ogg"
+title = "The Parting (Outro)"
+artist = "Derek Nigell"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/derek-nigell-distant-ocean"
+
+[[track]]
+file = "srs-01-space-journey.ogg"
+title = "Space Journey"
+artist = "Caturday & Babasmas"
+license = "CC-BY-4.0"
+source = "https://archive.org/details/SRS15802"
+
+[[track]]
+file = "traene-01-atmosphere.ogg"
+title = "Atmosphere"
+artist = "Träne"
+license = "CC0-1.0"
+source = "https://archive.org/details/trane-space-ambient"
+
+[[track]]
+file = "traene-02-unendlichkeit.ogg"
+title = "Unendlichkeit"
+artist = "Träne"
+license = "CC0-1.0"
+source = "https://archive.org/details/trane-space-ambient"
+
+[[track]]
+file = "traene-03-vorspann.ogg"
+title = "Vorspann"
+artist = "Träne"
+license = "CC0-1.0"
+source = "https://archive.org/details/trane-space-ambient"
+
+[[track]]
+file = "traene-04-weltraum.ogg"
+title = "Weltraum"
+artist = "Träne"
+license = "CC0-1.0"
+source = "https://archive.org/details/trane-space-ambient"
