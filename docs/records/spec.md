@@ -83,7 +83,14 @@ in git history at commit `0b7c971` (`git show 0b7c971:openspec/specs/<domain>/sp
 - **Manual transitions only** — Phases SHALL never advance on their own: tapping a running phase stops it, a running focus stopped by hand aborts it, and starting tracking during a break ends the break because tracking wins.
 - **Long-break cadence** — Every `pomodoro_long_break_every` completed focus phases (default 4) the next break SHALL use `pomodoro_long_break_sec` (default 900) instead of `pomodoro_short_break_sec` (default 300).
 - **Durations apply from the next phase** — The four `pomodoro_*` keys (defaults 1500 / 300 / 900 / 4) SHALL be edited in minutes from the settings screen and apply from the next phase; nothing is persisted, so closing the app forgets the cycle, and each phase end SHALL show an in-app toast plus a best-effort desktop notification.
-- **Phase-end cue and focus bed** — A phase end SHALL play a generated two-note chime (falling for a focus, rising for a break), pulse the countdown line and cycle the header moon for about 1.3 s, and show a six-second snack with an icon; with `pomodoro_music` on, a generated ambient loop SHALL play at `pomodoro_music_volume` during a focus, duck to 30% in a break and stop when the phase goes idle, while `pomodoro_sound` and `pomodoro_flash` silence only their own layer.
+- **One control for the cycle** — With `pomodoro_clock` on (default) the moon switch and the countdown line SHALL perform the same action, the knob SHALL rest left when idle, middle through a break and right through a focus, and the caption SHALL name the next step (`Tap to Launch`, `Tap for a break`, `Tap to Land`, `Tap to end break`); with it off the countdown line SHALL be hidden, the height budget SHALL drop by the line, and the switch SHALL be a plain tracking toggle.
+- **Phase-end cue** — A phase end SHALL play a generated two-note chime (falling for a focus, rising for a break), pulse the countdown line and cycle the header moon for about 1.3 s, and show a six-second snack with an icon; `pomodoro_sound` and `pomodoro_flash` SHALL silence only their own layer.
+
+## music
+
+- **Background music follows recording** — With `music_enabled` on, music SHALL play while a tracking session runs and stop when it lands, independent of the pomodoro clock, at `music_volume` (default 0.25); breaks and idle SHALL be silent.
+- **Playlist order and failure** — Tracks SHALL come from `music_dir` (a folder or a single file) when it has playable audio, else from three bundled CC0 space-ambient tracks credited in `assets/music/CREDITS.md`, else from a generated drone; they SHALL shuffle without a back-to-back repeat, reshuffle when exhausted, and skip a file that will not decode.
+- **Legacy music keys** — The earlier `pomodoro_music`, `pomodoro_music_volume` and `pomodoro_music_file` keys SHALL load into `music_enabled`, `music_volume` and the folder containing that file.
 
 ## portable-launchers
 

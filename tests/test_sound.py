@@ -140,3 +140,39 @@ def test_bed_stream_is_primed_before_start(tmp_path):
 
     assert engine.primed, "the bed stream was never started"
     assert engine.devices[0].primed is True
+
+
+class SkipEngine(FakeEngine):
+    def stream_file(self, path, **kwargs):
+        if str(path).endswith("bad.ogg"):
+            raise ValueError("cannot decode")
+        return super().stream_file(path, **kwargs)
+
+
+def test_playlist_never_repeats_back_to_back(tmp_path):
+    tracks = []
+    for name in ("a.ogg", "b.ogg", "c.ogg"):
+        path = tmp_path / name
+        path.write_bytes(b"RIFF")
+        tracks.append(path)
+    audio = sound.Audio(engine=FakeEngine(), tracks=tracks, shuffle_seed=7,
+                        fallback=tmp_path / "ambient.wav")
+
+    picked = [audio._current() for _ in range(30)]
+
+    assert set(picked) == set(tracks)  # all of them get a turn
+    assert all(a != b for a, b in zip(picked, picked[1:]))
+
+
+def test_loop_skips_a_track_that_will_not_decode(tmp_path):
+    (tmp_path / "bad.ogg").write_bytes(b"x")
+    (tmp_path / "ok.ogg").write_bytes(b"x")
+    engine = SkipEngine()
+    audio = sound.Audio(engine=engine,
+                        tracks=[tmp_path / "bad.ogg", tmp_path / "ok.ogg"],
+                        fallback=tmp_path / "ambient.wav", shuffle_seed=1)
+
+    loop = audio._loop()
+    next(loop)
+
+    assert str(engine.played[-1]).endswith("ok.ogg")

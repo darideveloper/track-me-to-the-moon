@@ -19,7 +19,7 @@ class FakePage:
         self.updated += 1
 
     def add(self, *controls):
-        pass
+        self.added = controls
 
     def run_task(self, fn, *args, **kwargs):
         if args or kwargs:  # the flash is scheduled with its arguments
@@ -97,7 +97,7 @@ def _build(monkeypatch, tmp_path, **overrides):
     page = FakePage()
     ui.main(page, data_dir=str(tmp_path / "data" / "moon-tracker"))
     return {"tick": captured["tick"], "pom": poms[0], "audio": audio,
-            "clock": clock, "sent": sent, "page": page}
+            "clock": clock, "sent": sent, "page": page, "home": page.added[0]}
 
 
 @pytest.fixture
@@ -175,3 +175,85 @@ def test_sound_off_keeps_the_phase_silent(monkeypatch, tmp_path):
     tick(1)
 
     assert app["audio"].cues == []
+
+
+def _pill(app):
+    """The eclipse toggle: its caption text and its handler."""
+    track = app["home"].controls[1]
+    caption = track.content.controls[0].content
+    return track, caption
+
+
+def _line(app):
+    """The countdown line inside the header."""
+    return app["home"].controls[0].content.controls[2]
+
+
+def test_land_from_a_focus_stops_the_line_and_the_music(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path, music_enabled=True)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})  # start gate open
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+
+    _line(app).on_click(None)  # click the line: tracking + focus
+    assert pom.phase == pomodoro.FOCUS
+    clock.now += 5
+    tick(1)
+    assert app["audio"].levels[-1] == 0.25  # the bed is up during the focus
+
+    track, caption = _pill(app)
+    track.on_click(None)  # Land, as a click on the pill does
+
+    assert pom.phase == pomodoro.IDLE
+    assert app["audio"].levels[-1] == 0.0
+    assert caption.value == "Tap to Launch"
+
+
+def test_clock_off_hides_the_line_and_leaves_tracking_plain(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path, pomodoro_clock=False)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
+
+    line = _line(app)
+    assert line.visible is False
+
+    line.on_click(None)  # the hidden line cannot start a cycle
+
+    assert app["pom"].phase == pomodoro.IDLE
+    assert app["page"].added  # the page still built
+
+
+def _knob(app):
+    return app["home"].controls[1].content.controls[1]
+
+
+def test_pill_starts_the_cycle_when_the_clock_is_on(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
+
+    track, caption = _pill(app)
+    track.on_click(None)
+
+    assert app["pom"].phase == pomodoro.FOCUS
+    assert caption.value == "Tap to Land"
+    assert _knob(app).left == ui.track_geometry()["knob_right"]
+
+
+def test_pill_walks_the_cycle_focus_break_idle(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    track, caption = _pill(app)
+
+    track.on_click(None)                  # focus
+    clock.now += pom.focus_sec
+    tick(1)                               # focus expires, break pending
+    assert pom.phase == pomodoro.IDLE
+    assert caption.value == "Tap for a break"
+
+    track.on_click(None)                  # break
+    assert pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)
+    assert caption.value == "Tap to end break"
+    assert _knob(app).left == ui.track_geometry()["knob_mid"]
+
+    track.on_click(None)                  # end the break
+    assert pom.phase == pomodoro.IDLE
+    assert caption.value == "Tap to Launch"

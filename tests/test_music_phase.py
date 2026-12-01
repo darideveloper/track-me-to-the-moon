@@ -1,5 +1,6 @@
-"""The bed follows the phase: full in focus, ducked in a break, silent at idle."""
+"""Music follows recording, not phases: it starts on Launch and dies on Land."""
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -16,9 +17,9 @@ class FakePage:
         pass
 
     def add(self, *controls):
-        pass
+        self.added = controls
 
-    def run_task(self, fn):
+    def run_task(self, fn, *args, **kwargs):
         coro = fn()
         try:
             coro.send(None)
@@ -31,6 +32,7 @@ class Recorder:
     def __init__(self):
         self.cues = []
         self.levels = []
+        self.tracks = []
         self.stops = 0
 
     def play(self, name):
@@ -43,6 +45,9 @@ class Recorder:
     def stop(self):
         self.stops += 1
 
+    def set_tracks(self, tracks, fallback=None):
+        self.tracks = list(tracks)
+
 
 class Clock:
     def __init__(self):
@@ -52,20 +57,19 @@ class Clock:
         return self.now
 
 
-def _build(monkeypatch, tmp_path, music=True):
+def _build(monkeypatch, tmp_path, **cfg_overrides):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(ui, "start_background_threads", lambda *a, **k: [])
     monkeypatch.setattr(ui.notify, "send", lambda *a, **k: None)
     monkeypatch.setattr(ui.sync, "flush", lambda *a, **k: 0)
     monkeypatch.setattr(ui.store, "last_sync", lambda con: None)
-    monkeypatch.setattr(ui.config, "load", lambda: {
-        "ui_scale": 0.75,
-        "pomodoro_sound": True,
-        "pomodoro_music": music,
-        "pomodoro_music_volume": 0.25,
-        "pomodoro_music_file": "",
-    })
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
+    cfg = {"ui_scale": 0.75, "music_enabled": True, "music_volume": 0.25,
+           "music_dir": "", "pomodoro_clock": True}
+    cfg.update(cfg_overrides)
+    monkeypatch.setattr(ui.config, "load", lambda: dict(cfg))
+    monkeypatch.setattr(ui.music, "resolve", lambda value, bundled: [Path("/tmp/x.ogg")])
 
     audio = Recorder()
     monkeypatch.setattr(ui.sound, "Audio", lambda *a, **k: audio)
@@ -91,64 +95,53 @@ def _build(monkeypatch, tmp_path, music=True):
 
     page = FakePage()
     ui.main(page, data_dir=str(tmp_path / "data" / "moon-tracker"))
+    home = page.added[0]
     return {"tick": captured["tick"], "pom": poms[0], "audio": audio,
-            "clock": clock, "page": page}
+            "clock": clock, "page": page, "home": home,
+            "pill": home.controls[1], "line": home.controls[0].content.controls[2]}
 
 
-def test_bed_full_in_focus_and_ducked_in_break(monkeypatch, tmp_path):
+def _caption(app):
+    return app["pill"].content.controls[0].content.value
+
+
+def test_music_starts_with_the_session_and_dies_on_land(monkeypatch, tmp_path):
     app = _build(monkeypatch, tmp_path)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
 
-    pom.start_focus()
-    clock.now += 1
-    tick(1)
-
+    app["pill"].on_click(None)  # Launch: tracking + focus
     assert app["audio"].levels[-1] == 0.25
 
-    pom.stop()
-    pom.start_break()
-    clock.now += 1
-    tick(2)
-
-    assert app["audio"].levels[-1] == pytest.approx(0.075)
+    app["pill"].on_click(None)  # Land
+    assert app["audio"].levels[-1] == 0.0
 
 
-def test_bed_goes_silent_when_the_phase_ends(monkeypatch, tmp_path):
+def test_breaks_are_silent(monkeypatch, tmp_path):
     app = _build(monkeypatch, tmp_path)
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
 
-    pom.start_focus()
+    app["pill"].on_click(None)
     clock.now += pom.focus_sec
-    tick(1)
+    tick(1)  # the focus lands, a break is pending
 
-    assert pom.phase == pomodoro.IDLE
-    assert app["audio"].levels[-1] == 0
+    assert app["audio"].levels[-1] == 0.0
 
-
-def test_bed_stops_on_close(monkeypatch, tmp_path):
-    app = _build(monkeypatch, tmp_path)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
-
-    pom.start_focus()
-    clock.now += 1
-    tick(1)
-    before = app["audio"].stops
-
-    app["page"].on_close(None)
-
-    assert app["audio"].stops > before
-
-
-def test_music_off_never_raises_the_bed(monkeypatch, tmp_path):
-    app = _build(monkeypatch, tmp_path, music=False)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
-
-    pom.start_focus()
-    clock.now += 1
-    tick(1)
-    pom.stop()
-    pom.start_break()
+    app["pill"].on_click(None)  # start the break: still nothing recorded
     clock.now += 1
     tick(2)
+    assert app["audio"].levels[-1] == 0.0
 
-    assert set(app["audio"].levels) <= {0}
+
+def test_music_off_never_raises_the_level(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path, music_enabled=False)
+
+    app["pill"].on_click(None)
+
+    assert set(app["audio"].levels) <= {0.0}
+
+
+def test_volume_comes_from_the_setting(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path, music_volume=0.4)
+
+    app["pill"].on_click(None)
+
+    assert app["audio"].levels[-1] == pytest.approx(0.4)

@@ -149,3 +149,14 @@ def test_snug_default_is_a_three_row_layout():
     assert b["footer"] and b["sync"] and b["history_header"]
     assert b["fill"] == 0  # no dead space at the default window size
     assert h > m["core"]
+
+
+def test_metrics_drop_the_line_when_the_clock_is_off():
+    from moon_tracker import brand, ui
+
+    on = ui.layout_metrics(True)
+    off = ui.layout_metrics(False)
+
+    assert on["core"] - off["core"] == brand.px(18)
+    assert ui.min_window_height(off) == off["core"] + off["row"]
+    assert ui.default_height(off) < ui.default_height(on)

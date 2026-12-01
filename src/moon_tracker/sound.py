@@ -1,12 +1,13 @@
-"""Phase cues and the focus bed: one audio surface, silence on failure.
+"""Phase cues and the background music: one audio surface, silence on failure.
 
-The UI owns the phase; this module only answers "play this cue" and "set the
-bed level". Any engine or device problem silences audio for the session instead
-of raising into the one-second tick that drives the timer.
+The UI owns the state; this module only answers "play this cue" and "set the
+music level". Any engine or device problem silences audio for the session
+instead of raising into the one-second tick that drives the timer.
 """
 from __future__ import annotations
 
 import logging
+import random
 import threading
 import time
 from pathlib import Path
@@ -18,7 +19,6 @@ log = logging.getLogger("moon_tracker.sound")
 CUE_FOCUS = "focus_done"
 CUE_BREAK = "break_done"
 _FILES = {CUE_FOCUS: "focus_done.wav", CUE_BREAK: "break_done.wav"}
-DUCK = 0.3  # a break keeps the bed audible but clearly under a focus
 
 
 def _started(engine, path) -> object:
@@ -35,16 +35,22 @@ def _started(engine, path) -> object:
 
 
 class Audio:
-    """Two short cues plus a loopable bed.
+    """Two short cues plus a playlist that loops.
 
     `engine` is `miniaudio`, or any stand-in exposing `PlaybackDevice`,
     `stream_file` and `get_file_info` (tests use a fake, no device involved).
     """
 
-    def __init__(self, engine=None, sounds_dir=None, bed_path=None):
+    def __init__(self, engine=None, sounds_dir=None, tracks=None, fallback=None,
+                 shuffle_seed=None):
         self._engine = engine
         self._sounds = Path(sounds_dir) if sounds_dir is not None else brand.asset_path("sounds")
-        self._bed_path = Path(bed_path) if bed_path is not None else self._sounds / "ambient.wav"
+        self._fallback = (Path(fallback) if fallback is not None
+                          else self._sounds / "ambient.wav")
+        self._tracks = [Path(p) for p in (tracks or [])]
+        self._queue = []
+        self._last = None
+        self._random = random.Random(shuffle_seed)
         self._dead = False
         self._bed_dead = False
         self._bed = None
@@ -105,10 +111,10 @@ class Audio:
                     pass
 
     def level(self, volume: float) -> None:
-        """Bed level: above zero loops the bed, zero stops it.
+        """Music level: above zero plays the playlist, zero stops it.
 
-        Called once per tick while a phase runs, so it is cheap and idempotent:
-        it only touches the device when the level changes or the bed starts.
+        Called on every render of the clock, so it is cheap and idempotent: it
+        only touches the device when the level changes or playback starts.
         """
         if volume <= 0:
             self.stop()
@@ -117,8 +123,8 @@ class Audio:
             return
         if self._bed is not None and volume == self._level:
             return
-        if not self._bed_path.exists():  # still generating, or bad custom path
-            return
+        if not self._playable():
+            return  # still generating the bed, or a path that has no file yet
         engine = self._eng()
         if engine is None:
             return
@@ -145,14 +151,41 @@ class Audio:
         except Exception:
             pass
 
-    def set_bed_path(self, path) -> None:
-        """Re-point the bed after a settings change; the next tick re-applies."""
+    def set_tracks(self, tracks, fallback=None) -> None:
+        """Replace the playlist after a settings change; the next render applies."""
         self.stop()
-        self._bed_path = Path(path)
+        self._tracks = [Path(p) for p in tracks]
+        if fallback is not None:
+            self._fallback = Path(fallback)
+        self._queue = []
+        self._last = None
         self._bed_dead = False
 
+    def _playable(self) -> bool:
+        """Whether there is anything on disk to play right now."""
+        return any(p.exists() for p in self._tracks) or self._fallback.exists()
+
+    def _current(self) -> Path:
+        """Next track: shuffled, never the same twice in a row, else the bed."""
+        tracks = [p for p in self._tracks if p.exists()]
+        if not tracks:
+            return self._fallback
+        if not self._queue:
+            self._queue = tracks[:]
+            self._random.shuffle(self._queue)
+            if len(self._queue) > 1 and self._queue[0] == self._last:
+                self._queue.append(self._queue.pop(0))
+        path = self._queue.pop(0)
+        self._last = path
+        return path
+
     def _loop(self):
-        """Gapless-enough loop: reopen the same file whenever it runs out."""
+        """Play the playlist in order, skipping a file the decoder rejects."""
         engine = self._engine
         while True:
-            yield from _started(engine, self._bed_path)
+            path = self._current()
+            try:
+                yield from _started(engine, path)
+            except Exception as exc:  # one bad file must not kill the music
+                log.debug("skipping track %s: %s", path, exc)
+                continue

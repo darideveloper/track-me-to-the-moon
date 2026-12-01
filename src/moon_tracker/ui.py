@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import flet as ft
 
-from . import ambient, brand, config, debuglog, desktop_entry, notify, pomodoro, sound, store, sync
+from . import ambient, brand, config, debuglog, desktop_entry, music, notify, pomodoro, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -145,19 +145,44 @@ async def pulse_pomodoro(page, line, label, moon, restore, sleep_fn=asyncio.slee
         restore()
 
 
+def clock_view(running: bool, phase: str, last_event: str | None,
+               clock_on: bool = True) -> dict:
+    """What the pill and the countdown line show for the current cycle state.
+
+    One table for both handles, so a Land can never leave the line or the music
+    behind: the pill, the caption, the status dot and the line all read this.
+    """
+    if phase == pomodoro.FOCUS:
+        return {"kind": "focus", "knob": "right", "caption": brand.LAND_LABEL,
+                "tooltip": brand.LAND_TOOLTIP, "status": "Recording", "tone": "focus"}
+    if phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+        return {"kind": "break", "knob": "middle", "caption": "Tap to end break",
+                "tooltip": "Click to end the break", "status": "On break", "tone": "break"}
+    if clock_on and last_event == pomodoro.FOCUS_DONE:
+        return {"kind": "break_next", "knob": "left", "caption": "Tap for a break",
+                "tooltip": "Click to start the break", "status": "Stopped", "tone": "idle"}
+    if running:
+        return {"kind": "tracking", "knob": "right", "caption": brand.LAND_LABEL,
+                "tooltip": brand.LAND_TOOLTIP, "status": "Recording", "tone": "focus"}
+    return {"kind": "idle", "knob": "left", "caption": brand.LAUNCH_LABEL,
+            "tooltip": brand.LAUNCH_TOOLTIP, "status": "Stopped", "tone": "idle"}
+
+
 def track_geometry() -> dict:
     """Scaled eclipse-toggle geometry; the knob always stays inside the track."""
     tw, th, pd = brand.px(280), brand.px(42), brand.px(3)
     kn = th - 2 * pd
     return {"track_w": tw, "track_h": th, "knob": kn, "pad": pd,
-            "knob_left": pd, "knob_right": tw - kn - pd}
+            "knob_left": pd, "knob_mid": (tw - kn) // 2, "knob_right": tw - kn - pd}
 
 
-def layout_metrics() -> dict:
+def layout_metrics(pomodoro: bool = True) -> dict:
     """Vertical budget in current-scale px. Call after brand.set_scale().
 
     Heights are measured from the rendered window; `core` must equal the
     already-scaled sum, so it is never wrapped in px() a second time.
+    `pomodoro` adds the countdown line and its gap, so hiding the clock
+    returns the height budget the app had before the line existed.
     """
     return {
         "row": brand.px(66),     # one history row (title + subtitle, dense)
@@ -165,7 +190,7 @@ def layout_metrics() -> dict:
         "hint": brand.px(34),    # settings-incomplete warning + gap
         "footer": brand.px(30),  # version footer + gap
         "label": brand.px(50),   # divider + section label + gap
-        "core": brand.px(250),   # padding + header (clock + today label + pomodoro) + gap + track
+        "core": brand.px(232) + (brand.px(18) if pomodoro else 0),
     }
 
 
@@ -212,7 +237,12 @@ def main(page: ft.Page, data_dir=None) -> None:
     label = config.short_label(ddir) if dev else ""
     cfg = config.load()
     brand.set_scale(cfg.get("ui_scale", brand.UI_SCALE))
-    metrics = layout_metrics()
+
+    def clock_on() -> bool:
+        """Whether the pomodoro cycle exists at all (settings, live-updatable)."""
+        return bool(cfg.get("pomodoro_clock", True))
+
+    metrics = layout_metrics(clock_on())
     con = store.connect(ddir / "tracker.db")
     state = {"running": False, "sid": None, "sync_control": sync.SyncControl()}
     pom = pomodoro.Pomodoro(
@@ -221,8 +251,9 @@ def main(page: ft.Page, data_dir=None) -> None:
         long_break_sec=cfg.get("pomodoro_long_break_sec", pomodoro.DEFAULT_LONG_BREAK_SEC),
         long_break_every=cfg.get("pomodoro_long_break_every", pomodoro.DEFAULT_LONG_BREAK_EVERY),
     )
-    audio = sound.Audio(bed_path=cfg.get("pomodoro_music_file") or (ddir / "ambient.wav"))
-    if cfg.get("pomodoro_music", False) and not cfg.get("pomodoro_music_file"):
+    tracks = music.resolve(cfg.get("music_dir", ""), brand.asset_path("music"))
+    audio = sound.Audio(tracks=tracks, fallback=ddir / "ambient.wav")
+    if cfg.get("music_enabled", False) and not tracks:
         threading.Thread(target=ambient.ensure, args=(ddir / "ambient.wav",),
                          daemon=True, name="moon-ambient").start()
     stop = threading.Event()
@@ -268,6 +299,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         content=pom_label,
         padding=ft.Padding.symmetric(horizontal=brand.px(8), vertical=brand.px(1)),
         border_radius=brand.px(8),
+        visible=clock_on(),
         animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
     )
     status_dot = ft.Container(width=brand.px(10), height=brand.px(10),
@@ -377,16 +409,39 @@ def main(page: ft.Page, data_dir=None) -> None:
         except Exception:
             sync_text.value = ""
 
-    def refresh_header() -> None:
-        running = state["running"]
-        header_moon.value = brand.header_moon(running)
-        knob_label.value = brand.header_moon(running)
-        knob.left = geo["knob_right"] if running else geo["knob_left"]
-        knob.bgcolor = brand.ACCENT_SKY if running else ft.Colors.GREY_700
-        status_text.value = "● Recording" if running else "Stopped"
-        status_dot.bgcolor = brand.ACCENT_SKY if running else ft.Colors.GREY
-        toggle_caption.value = brand.LAND_LABEL if running else brand.LAUNCH_LABEL
-        toggle_caption.tooltip = brand.LAND_TOOLTIP if running else brand.LAUNCH_TOOLTIP
+    def refresh_clock() -> None:
+        """Single render for the cycle: header, pill, line and music."""
+        view = clock_view(state["running"], pom.phase, pom.last_event, clock_on())
+        kind = view["kind"]
+        header_moon.value = brand.header_moon(state["running"])
+        knob_label.value = brand.header_moon(state["running"])
+        knob.left = {"left": geo["knob_left"], "middle": geo["knob_mid"],
+                     "right": geo["knob_right"]}[view["knob"]]
+        tone = {"focus": brand.ACCENT_SKY, "break": ft.Colors.AMBER,
+                "idle": ft.Colors.GREY_700}[view["tone"]]
+        knob.bgcolor = tone
+        status_dot.bgcolor = tone
+        status_text.value = ("Stopped" if view["tone"] == "idle"
+                             else f"● {view['status']}")
+        toggle_caption.value = view["caption"]
+        toggle_caption.tooltip = view["tooltip"]
+        if kind == "focus":
+            pom_label.value = f"Focus {format_mmss(pom.remaining())}"
+            pom_label.color = brand.ACCENT_SKY
+        elif kind == "break":
+            pom_label.value = f"Break {format_mmss(pom.remaining())}"
+            pom_label.color = brand.ACCENT_SKY
+        elif kind == "break_next":
+            pom_label.value = f"▸ Break {format_mmss(pom.next_break_sec())}"
+            pom_label.color = brand.DARK_MUTED
+        else:
+            pom_label.value = f"▸ Focus {format_mmss(pom.focus_sec)}"
+            pom_label.color = brand.DARK_MUTED
+        audio.level(music_level())
+        try:
+            page.update()
+        except Exception:
+            pass
 
     def refresh_sync_control() -> None:
         enabled = state["sync_control"].is_enabled()
@@ -413,16 +468,17 @@ def main(page: ft.Page, data_dir=None) -> None:
                                     for k in _SCALE_KEYS])
     scale_hint = ft.Text("Applies after restart", size=brand.fs(11),
                          color=brand.DARK_MUTED)
+    clock_sw = ft.Switch(label="Pomodoro clock", value=clock_on())
     focus_field = ft.TextField(label="Focus (min)", dense=True)
     short_field = ft.TextField(label="Short break (min)", dense=True)
     long_field = ft.TextField(label="Long break (min)", dense=True)
     every_field = ft.TextField(label="Long break every (focuses)", dense=True)
     sound_sw = ft.Switch(label="Sound at phase end", value=bool(cfg.get("pomodoro_sound", True)))
     flash_sw = ft.Switch(label="Flash the timer", value=bool(cfg.get("pomodoro_flash", True)))
-    music_sw = ft.Switch(label="Focus music", value=bool(cfg.get("pomodoro_music", False)))
+    music_sw = ft.Switch(label="Background music", value=bool(cfg.get("music_enabled", False)))
     music_slider = ft.Slider(min=0, max=100, divisions=20, label="{value}%",
-                             value=round(float(cfg.get("pomodoro_music_volume", 0.25)) * 100))
-    music_field = ft.TextField(label="Music file (blank = built-in bed)", dense=True)
+                             value=round(float(cfg.get("music_volume", 0.25)) * 100))
+    music_field = ft.TextField(label="Music folder (blank = bundled tracks)", dense=True)
     pomodoro_hint = ft.Text("Durations apply from the next phase · the rest is immediate",
                             size=brand.fs(11), color=brand.DARK_MUTED)
     token_change_btn = ft.OutlinedButton("Change")
@@ -451,11 +507,12 @@ def main(page: ft.Page, data_dir=None) -> None:
         short_field.value = str(pom.short_break_sec // 60)
         long_field.value = str(pom.long_break_sec // 60)
         every_field.value = str(pom.long_break_every)
+        clock_sw.value = clock_on()
         sound_sw.value = bool(cfg.get("pomodoro_sound", True))
         flash_sw.value = bool(cfg.get("pomodoro_flash", True))
-        music_sw.value = bool(cfg.get("pomodoro_music", False))
-        music_slider.value = round(float(cfg.get("pomodoro_music_volume", 0.25)) * 100)
-        music_field.value = str(cfg.get("pomodoro_music_file") or "")
+        music_sw.value = bool(cfg.get("music_enabled", False))
+        music_slider.value = round(float(cfg.get("music_volume", 0.25)) * 100)
+        music_field.value = str(cfg.get("music_dir") or "")
         for field in (focus_field, short_field, long_field, every_field):
             field.error_text = None
         if s["api_token"]:
@@ -497,6 +554,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         page.update()
 
     def on_save(_=None) -> None:
+        nonlocal metrics
         base = (base_field.value or "").strip()
         user = (user_field.value or "").strip()
         token = ((token_field.value or "").strip() if token_state["editing"]
@@ -533,15 +591,16 @@ def main(page: ft.Page, data_dir=None) -> None:
         scale_changed = new_scale != cfg.get("ui_scale")
         values = {
             "ui_scale": new_scale,
+            "pomodoro_clock": bool(clock_sw.value),
             "pomodoro_focus_sec": focus_min * 60,
             "pomodoro_short_break_sec": short_min * 60,
             "pomodoro_long_break_sec": long_min * 60,
             "pomodoro_long_break_every": every,
             "pomodoro_sound": bool(sound_sw.value),
             "pomodoro_flash": bool(flash_sw.value),
-            "pomodoro_music": bool(music_sw.value),
-            "pomodoro_music_volume": round(float(music_slider.value or 0) / 100, 2),
-            "pomodoro_music_file": (music_field.value or "").strip(),
+            "music_enabled": bool(music_sw.value),
+            "music_volume": round(float(music_slider.value or 0) / 100, 2),
+            "music_dir": (music_field.value or "").strip(),
         }
         new_cfg, config_changed = config.merge(cfg, values)
         if config_changed:
@@ -555,8 +614,18 @@ def main(page: ft.Page, data_dir=None) -> None:
                 return
         pom.configure(values["pomodoro_focus_sec"], values["pomodoro_short_break_sec"],
                       values["pomodoro_long_break_sec"], values["pomodoro_long_break_every"])
-        apply_music_file(values["pomodoro_music_file"])
-        refresh_pomodoro()
+        pomodoro_line.visible = clock_on()
+        if not clock_on() and pom.phase != pomodoro.IDLE:
+            pom.stop()  # a hidden line may not leave a phase counting
+        new_metrics = layout_metrics(clock_on())
+        if new_metrics != metrics:
+            metrics = new_metrics
+            if page.window is not None:
+                page.window.height = default_height(metrics)
+                page.window.min_height = min_window_height(metrics)
+            apply_layout(page.height)
+        apply_music_dir(values["music_dir"])
+        refresh_clock()
         store.set_setting(con, "api_base", base)
         store.set_setting(con, "user_id", user)
         if token_state["editing"]:
@@ -766,47 +835,22 @@ def main(page: ft.Page, data_dir=None) -> None:
     show_more_btn.on_click = on_show_more
 
     # --- Pomodoro: one tappable line under the clock; tracking follows focus ---
-    def bed_level() -> float:
-        """Full in a focus, ducked in a break, silent when nothing runs."""
-        if not cfg.get("pomodoro_music", False):
+    def music_level() -> float:
+        """Background music follows recording: on while tracking, off otherwise."""
+        if not cfg.get("music_enabled", False) or not state["running"]:
             return 0.0
         try:
-            volume = float(cfg.get("pomodoro_music_volume", 0.25))
+            return max(0.0, min(1.0, float(cfg.get("music_volume", 0.25))))
         except (TypeError, ValueError):
-            volume = 0.25
-        if pom.phase == pomodoro.FOCUS:
-            return volume
-        if pom.phase != pomodoro.IDLE:
-            return volume * sound.DUCK
-        return 0.0
+            return 0.25
 
-    def apply_music_file(value: str) -> None:
-        """Point the bed at the configured file, building the default on demand."""
-        path = value or (ddir / "ambient.wav")
-        audio.set_bed_path(path)
-        if not value and not path.exists():
-            threading.Thread(target=ambient.ensure, args=(path,), daemon=True,
-                             name="moon-ambient").start()
-
-    def refresh_pomodoro() -> None:
-        phase = pom.phase
-        if phase == pomodoro.FOCUS:
-            pom_label.value = f"Focus {format_mmss(pom.remaining())}"
-            pom_label.color = brand.ACCENT_SKY
-        elif phase != pomodoro.IDLE:
-            pom_label.value = f"Break {format_mmss(pom.remaining())}"
-            pom_label.color = brand.ACCENT_SKY
-        elif pom.last_event == pomodoro.FOCUS_DONE:
-            pom_label.value = f"▸ Break {format_mmss(pom.next_break_sec())}"
-            pom_label.color = brand.DARK_MUTED
-        else:
-            pom_label.value = f"▸ Focus {format_mmss(pom.focus_sec)}"
-            pom_label.color = brand.DARK_MUTED
-        audio.level(bed_level())
-        try:
-            page.update()
-        except Exception:
-            pass
+    def apply_music_dir(value: str) -> None:
+        """Re-scan the configured folder; the generated bed is the fallback."""
+        found = music.resolve(value, brand.asset_path("music"))
+        audio.set_tracks(found, fallback=ddir / "ambient.wav")
+        if not found and not (ddir / "ambient.wav").exists():
+            threading.Thread(target=ambient.ensure, args=(ddir / "ambient.wav",),
+                             daemon=True, name="moon-ambient").start()
 
     def flash_phase_end() -> None:
         """Visual twin of the cue: a tint pulse and a moon cycle."""
@@ -814,8 +858,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             return
 
         def restore() -> None:
-            refresh_header()
-            refresh_pomodoro()
+            refresh_clock()
 
         try:
             page.run_task(pulse_pomodoro, page, pomodoro_line, pom_label,
@@ -824,6 +867,8 @@ def main(page: ft.Page, data_dir=None) -> None:
             pass
 
     def on_pomodoro_click(_=None) -> None:
+        if not clock_on():
+            return  # the line is hidden; no cycle exists
         if pom.phase != pomodoro.IDLE:
             on_stop()  # a focus Land aborts it; a break was not running anyway
             pom.stop()
@@ -835,7 +880,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             on_start()
             if state["running"]:  # the settings gate may have refused the start
                 pom.start_focus()
-        refresh_pomodoro()
+        refresh_clock()
 
     pomodoro_line.on_click = on_pomodoro_click
 
@@ -868,14 +913,14 @@ def main(page: ft.Page, data_dir=None) -> None:
                 dense=True, min_height=brand.px(48)))
         refresh_hint()
         refresh_sync_status()
-        refresh_header()
+        refresh_clock()
         try:
             page.update()
         except Exception:
             pass  # ponytail: window already closed, ticker thread exits on stop event
 
     def set_ui(running: bool) -> None:
-        refresh_header()
+        refresh_clock()
 
     def on_start(_=None) -> None:
         if state["running"]:
@@ -911,7 +956,16 @@ def main(page: ft.Page, data_dir=None) -> None:
         else:
             on_start()
 
-    track.on_click = on_toggle
+    def on_pillar(_=None) -> None:
+        """One handle for the whole cycle; the line calls the same action."""
+        if not clock_on():
+            on_toggle()
+        elif state["running"] and pom.phase == pomodoro.IDLE:
+            on_stop()  # tracking with no phase: the pill is still Land
+        else:
+            on_pomodoro_click()
+
+    track.on_click = on_pillar
     sync_btn.on_click = on_toggle_sync
 
     def on_tick(tick: int) -> None:
@@ -940,7 +994,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         if event:
             flash_phase_end()
         if event or pom.phase != pomodoro.IDLE:
-            refresh_pomodoro()
+            refresh_clock()
         if tick % 5 == 0:
             refresh_history()
         if tick % 2 == 0:
@@ -1036,9 +1090,14 @@ def main(page: ft.Page, data_dir=None) -> None:
                                ft.Divider(),
                                ft.Text("Pomodoro", size=brand.fs(12),
                                        weight=ft.FontWeight.BOLD),
+                               clock_sw,
                                focus_field, short_field, long_field, every_field,
+                               sound_sw, flash_sw,
                                pomodoro_hint,
-                               sound_sw, flash_sw, music_sw, music_slider, music_field,
+                               ft.Divider(),
+                               ft.Text("Music", size=brand.fs(12),
+                                       weight=ft.FontWeight.BOLD),
+                               music_sw, music_slider, music_field,
                                ft.Row([save_btn],
                                       alignment=ft.MainAxisAlignment.CENTER),
                                settings_msg], spacing=brand.px(8)),
@@ -1105,11 +1164,10 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     page.on_resize = lambda e: apply_layout(e.height)
 
-    refresh_header()
+    refresh_clock()
     refresh_sync_control()
     refresh_hint()
     refresh_history()
-    refresh_pomodoro()
     apply_layout(page.height)
     ticker_task = page.run_task(ticker)
 

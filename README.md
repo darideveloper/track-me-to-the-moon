@@ -94,11 +94,12 @@ pomodoro_focus_sec = 1500
 pomodoro_short_break_sec = 300
 pomodoro_long_break_sec = 900
 pomodoro_long_break_every = 4
+pomodoro_clock = true
 pomodoro_sound = true
 pomodoro_flash = true
-pomodoro_music = false
-pomodoro_music_volume = 0.25
-pomodoro_music_file = ""
+music_enabled = false
+music_volume = 0.25
+music_dir = ""
 ```
 
 > Sparse sampling: ~10 activities/hour, ~4 screenshots/hour. Idle/activity
@@ -110,12 +111,25 @@ If no `api_base` is stored in settings, uploader just keeps queue (offline mode)
 
 ## Pomodoro
 
-A compact countdown under the main clock runs a session-only focus/break
-cycle: click it to start the next focus (or break), click a running phase to
-stop it. A focus phase starts tracking (Launch); when it expires the session
-is landed, so **break time is never recorded as work**. Phases never advance
-on their own. Closing the app forgets the cycle, and nothing new is uploaded:
-focus time is ordinary tracked sessions and breaks are the gaps between them.
+`pomodoro_clock = true` (the default) makes the moon switch **the** cycle
+control, and the countdown line under the clock does exactly the same thing:
+
+| State | Knob | Caption | Press |
+|---|---|---|---|
+| idle | left | `Tap to Launch` | starts tracking **and** a focus |
+| focus | right, sky | `Tap to Land` | lands the session, cancels the focus |
+| focus ended | left | `Tap for a break` | starts the break, nothing is recorded |
+| break | middle, amber | `Tap to end break` | ends the break, back to idle |
+
+Phases never advance on their own: after a focus the switch waits for you, so
+the app never records time you did not start. A focus expiry lands the
+session, which is what keeps **break time out of your report**. Closing the
+app forgets the cycle, and nothing new is uploaded: focus time is ordinary
+tracked sessions and breaks are the gaps between them.
+
+`pomodoro_clock = false` hides the countdown line and the whole cycle with it:
+the switch is a plain tracking toggle again and the window shrinks by the
+line's height. Durations and the phase-end cue are inert in that mode.
 
 Durations are the four `pomodoro_*` keys above, edited in minutes from the ⚙
 settings screen; changes apply from the next phase.
@@ -134,16 +148,24 @@ A phase end is hard to miss even with the window covered:
 The desktop notification is still attempted, but it depends on an OS backend
 that many Linux desktops do not provide; the chime is what actually plays.
 
-### Focus music
+## Background music
 
-`pomodoro_music = true` plays a generated ambient drone (45 s seamless loop,
-built once into `<data-dir>/ambient.wav`) while a phase runs: full volume in a
-focus, ducked to 30% in a break, silent when nothing is counting down.
-`pomodoro_music_volume` sets the focus level (0.25 by default), and
-`pomodoro_music_file` points at your own track instead of the built-in bed.
-Relative paths are resolved from the working directory; leave it blank to use
-the generated loop. Music is off by default and never plays during plain
-tracking (Launch without a pomodoro phase).
+Independent of the pomodoro: with `music_enabled = true` music starts when you
+Launch and stops when you Land, so breaks and idle time are silent.
+
+Shuffle is taken from, in order:
+
+1. `music_dir` — a folder (or a single file) of your own `.ogg`, `.mp3`,
+   `.flac` or `.wav` tracks. Relative paths resolve from the working
+   directory.
+2. `assets/music/` — three bundled CC0 space-ambient tracks (see
+   `assets/music/CREDITS.md` for authors, sources and licences).
+3. a generated drone, if neither of the above has anything playable.
+
+Tracks are shuffled with no back-to-back repeat and reshuffle when the list is
+exhausted; a file that will not decode is skipped. `music_volume` (0-1, default
+0.25) sets the level. Upgrading from the earlier `pomodoro_music*` keys is
+automatic: the old single file becomes the folder that contains it.
 
 ## Permissions
 

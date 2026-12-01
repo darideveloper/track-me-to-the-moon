@@ -16,11 +16,19 @@ DEFAULTS = {
     "pomodoro_short_break_sec": 300,
     "pomodoro_long_break_sec": 900,
     "pomodoro_long_break_every": 4,
+    "pomodoro_clock": True,
     "pomodoro_sound": True,
     "pomodoro_flash": True,
-    "pomodoro_music": False,
-    "pomodoro_music_volume": 0.25,
-    "pomodoro_music_file": "",
+    "music_enabled": False,
+    "music_volume": 0.25,
+    "music_dir": "",
+}
+
+# Keys the music feature used while it was welded to the pomodoro phase.
+_RENAMED = {
+    "pomodoro_music": "music_enabled",
+    "pomodoro_music_volume": "music_volume",
+    "pomodoro_music_file": "music_dir",
 }
 
 # Previous defaults (pre reduce-capture-rates): migrated to new DEFAULTS on
@@ -119,6 +127,22 @@ def save(cfg: dict) -> None:
             f.write(f"{k} = {_toml_value(v)}\n")
 
 
+def _migrate_keys(stored: dict) -> None:
+    """Rename the music keys onto their standalone names, in place.
+
+    The old single-file setting becomes the folder that holds it, so a user who
+    pointed at one track keeps hearing that track (and its neighbours).
+    """
+    for old, new in _RENAMED.items():
+        if old not in stored:
+            continue
+        value = stored.pop(old)
+        if old == "pomodoro_music_file":
+            path = Path(str(value)).expanduser()
+            value = str(path.parent) if path.is_file() else ""
+        stored.setdefault(new, value)
+
+
 def load() -> dict:
     cfg = dict(DEFAULTS)
     p = config_path()
@@ -128,7 +152,9 @@ def load() -> dict:
     try:
         import tomllib
         with open(p, "rb") as f:
-            cfg.update(tomllib.load(f))
+            stored = tomllib.load(f)
+        _migrate_keys(stored)
+        cfg.update(stored)
     except Exception:
         pass  # ponytail: corrupt config -> defaults, don't crash tracker
     migrated = False
