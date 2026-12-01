@@ -5,7 +5,8 @@ The implementation is intentionally not on `main`; this document describes it so
 `main` stays a working baseline while the feature is reviewed.
 
 > Branch: `web-extension` (commit `5e1fe3a`)
-> OpenSpec change: `openspec/changes/browser-extension-urls/`
+> Change history: `git show 0b7c971:openspec/changes/archive/2026-10-01-browser-extension-urls/`
+> Behavior: `docs/records/spec.md` § browser-url-capture
 > Install guide: `extension/README.md` (on the branch)
 
 ## What it adds
