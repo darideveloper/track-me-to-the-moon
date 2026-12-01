@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import flet as ft
 
-from . import brand, config, debuglog, desktop_entry, notify, pomodoro, store, sync
+from . import ambient, brand, config, debuglog, desktop_entry, notify, pomodoro, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -83,16 +83,66 @@ def _begin_close(closing: threading.Event, lock: threading.Lock, lifecycle: dict
     return True
 
 
-def _snack(page, message: str) -> None:
-    """Best-effort SnackBar (window may already be closing)."""
+def _snack(page, message: str, icon=None) -> None:
+    """Best-effort SnackBar (window may already be closing).
+
+    `icon` opts into the phase-end look: brand colour, an icon, a close button
+    and a longer stay. Everything else keeps the plain 4-second bar.
+    """
     try:
         import flet as ft
 
-        page.snack_bar = ft.SnackBar(content=ft.Text(message))
+        if icon is None:
+            bar = ft.SnackBar(content=ft.Text(message))
+        else:
+            bar = ft.SnackBar(
+                content=ft.Row([ft.Icon(icon, color=brand.ACCENT_SKY, size=brand.px(18)),
+                                ft.Text(message)], spacing=brand.px(8), tight=True),
+                bgcolor=brand.NIGHT_SKY,
+                duration=6000,
+                show_close_icon=True,
+                behavior=ft.SnackBarBehavior.FLOATING,
+                margin=brand.px(8),
+            )
+        page.snack_bar = bar
         page.snack_bar.open = True
         page.update()
     except Exception:
         pass
+
+
+def _paint(page) -> None:
+    """Page update that cannot kill a background task on a closing window."""
+    try:
+        page.update()
+    except Exception:
+        pass
+
+
+PULSE_HOLD = 0.22  # seconds per tint; the whole flash lasts about 1.3 s
+PULSE_TINT = "#1B3A4B"  # sky at low alpha, safe over the night-sky header
+
+
+async def pulse_pomodoro(page, line, label, moon, restore, sleep_fn=asyncio.sleep):
+    """Tint the pomodoro line and cycle the moon, then re-render the phase.
+
+    Colour and glyph only: no size, padding or layout property is touched, so
+    the flex list never re-measures during the flash.
+    """
+    tint, color = line.bgcolor, label.color
+    try:
+        for glyph in brand.MOON_PULSE:
+            line.bgcolor = PULSE_TINT
+            label.color = brand.MOON_WHITE
+            moon.value = glyph
+            _paint(page)
+            await sleep_fn(PULSE_HOLD)
+            line.bgcolor = tint
+            label.color = color
+            _paint(page)
+            await sleep_fn(PULSE_HOLD)
+    finally:
+        restore()
 
 
 def track_geometry() -> dict:
@@ -171,6 +221,10 @@ def main(page: ft.Page, data_dir=None) -> None:
         long_break_sec=cfg.get("pomodoro_long_break_sec", pomodoro.DEFAULT_LONG_BREAK_SEC),
         long_break_every=cfg.get("pomodoro_long_break_every", pomodoro.DEFAULT_LONG_BREAK_EVERY),
     )
+    audio = sound.Audio(bed_path=cfg.get("pomodoro_music_file") or (ddir / "ambient.wav"))
+    if cfg.get("pomodoro_music", False) and not cfg.get("pomodoro_music_file"):
+        threading.Thread(target=ambient.ensure, args=(ddir / "ambient.wav",),
+                         daemon=True, name="moon-ambient").start()
     stop = threading.Event()
     closing = threading.Event()
     close_lock = threading.Lock()
@@ -214,6 +268,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         content=pom_label,
         padding=ft.Padding.symmetric(horizontal=brand.px(8), vertical=brand.px(1)),
         border_radius=brand.px(8),
+        animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
     )
     status_dot = ft.Container(width=brand.px(10), height=brand.px(10),
                               border_radius=brand.px(5), bgcolor=ft.Colors.GREY)
@@ -362,8 +417,14 @@ def main(page: ft.Page, data_dir=None) -> None:
     short_field = ft.TextField(label="Short break (min)", dense=True)
     long_field = ft.TextField(label="Long break (min)", dense=True)
     every_field = ft.TextField(label="Long break every (focuses)", dense=True)
-    pomodoro_hint = ft.Text("Applies from the next phase", size=brand.fs(11),
-                            color=brand.DARK_MUTED)
+    sound_sw = ft.Switch(label="Sound at phase end", value=bool(cfg.get("pomodoro_sound", True)))
+    flash_sw = ft.Switch(label="Flash the timer", value=bool(cfg.get("pomodoro_flash", True)))
+    music_sw = ft.Switch(label="Focus music", value=bool(cfg.get("pomodoro_music", False)))
+    music_slider = ft.Slider(min=0, max=100, divisions=20, label="{value}%",
+                             value=round(float(cfg.get("pomodoro_music_volume", 0.25)) * 100))
+    music_field = ft.TextField(label="Music file (blank = built-in bed)", dense=True)
+    pomodoro_hint = ft.Text("Durations apply from the next phase · the rest is immediate",
+                            size=brand.fs(11), color=brand.DARK_MUTED)
     token_change_btn = ft.OutlinedButton("Change")
     save_btn = ft.FilledButton("Save")
     back_btn = ft.TextButton("‹ Back")
@@ -390,6 +451,11 @@ def main(page: ft.Page, data_dir=None) -> None:
         short_field.value = str(pom.short_break_sec // 60)
         long_field.value = str(pom.long_break_sec // 60)
         every_field.value = str(pom.long_break_every)
+        sound_sw.value = bool(cfg.get("pomodoro_sound", True))
+        flash_sw.value = bool(cfg.get("pomodoro_flash", True))
+        music_sw.value = bool(cfg.get("pomodoro_music", False))
+        music_slider.value = round(float(cfg.get("pomodoro_music_volume", 0.25)) * 100)
+        music_field.value = str(cfg.get("pomodoro_music_file") or "")
         for field in (focus_field, short_field, long_field, every_field):
             field.error_text = None
         if s["api_token"]:
@@ -471,6 +537,11 @@ def main(page: ft.Page, data_dir=None) -> None:
             "pomodoro_short_break_sec": short_min * 60,
             "pomodoro_long_break_sec": long_min * 60,
             "pomodoro_long_break_every": every,
+            "pomodoro_sound": bool(sound_sw.value),
+            "pomodoro_flash": bool(flash_sw.value),
+            "pomodoro_music": bool(music_sw.value),
+            "pomodoro_music_volume": round(float(music_slider.value or 0) / 100, 2),
+            "pomodoro_music_file": (music_field.value or "").strip(),
         }
         new_cfg, config_changed = config.merge(cfg, values)
         if config_changed:
@@ -484,6 +555,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                 return
         pom.configure(values["pomodoro_focus_sec"], values["pomodoro_short_break_sec"],
                       values["pomodoro_long_break_sec"], values["pomodoro_long_break_every"])
+        apply_music_file(values["pomodoro_music_file"])
         refresh_pomodoro()
         store.set_setting(con, "api_base", base)
         store.set_setting(con, "user_id", user)
@@ -694,6 +766,28 @@ def main(page: ft.Page, data_dir=None) -> None:
     show_more_btn.on_click = on_show_more
 
     # --- Pomodoro: one tappable line under the clock; tracking follows focus ---
+    def bed_level() -> float:
+        """Full in a focus, ducked in a break, silent when nothing runs."""
+        if not cfg.get("pomodoro_music", False):
+            return 0.0
+        try:
+            volume = float(cfg.get("pomodoro_music_volume", 0.25))
+        except (TypeError, ValueError):
+            volume = 0.25
+        if pom.phase == pomodoro.FOCUS:
+            return volume
+        if pom.phase != pomodoro.IDLE:
+            return volume * sound.DUCK
+        return 0.0
+
+    def apply_music_file(value: str) -> None:
+        """Point the bed at the configured file, building the default on demand."""
+        path = value or (ddir / "ambient.wav")
+        audio.set_bed_path(path)
+        if not value and not path.exists():
+            threading.Thread(target=ambient.ensure, args=(path,), daemon=True,
+                             name="moon-ambient").start()
+
     def refresh_pomodoro() -> None:
         phase = pom.phase
         if phase == pomodoro.FOCUS:
@@ -708,8 +802,24 @@ def main(page: ft.Page, data_dir=None) -> None:
         else:
             pom_label.value = f"▸ Focus {format_mmss(pom.focus_sec)}"
             pom_label.color = brand.DARK_MUTED
+        audio.level(bed_level())
         try:
             page.update()
+        except Exception:
+            pass
+
+    def flash_phase_end() -> None:
+        """Visual twin of the cue: a tint pulse and a moon cycle."""
+        if not cfg.get("pomodoro_flash", True):
+            return
+
+        def restore() -> None:
+            refresh_header()
+            refresh_pomodoro()
+
+        try:
+            page.run_task(pulse_pomodoro, page, pomodoro_line, pom_label,
+                          header_moon, restore)
         except Exception:
             pass
 
@@ -815,14 +925,20 @@ def main(page: ft.Page, data_dir=None) -> None:
             page.update()
         event = pom.tick()
         if event == pomodoro.FOCUS_DONE:
-            _snack(page, "Focus done — take a break")
+            _snack(page, "Focus done — take a break", icon=ft.Icons.BEDTIME)
             notify.send(con, "pomodoro", brand.DISPLAY_NAME,
                         "Focus done — take a break", force=True)
+            if cfg.get("pomodoro_sound", True):
+                audio.play(sound.CUE_FOCUS)
             on_stop()  # closing the session is what keeps break time out of reports
         elif event == pomodoro.BREAK_DONE:
-            _snack(page, "Break over — start the next focus")
+            _snack(page, "Break over — start the next focus", icon=ft.Icons.PLAY_ARROW)
             notify.send(con, "pomodoro", brand.DISPLAY_NAME,
                         "Break over — start the next focus", force=True)
+            if cfg.get("pomodoro_sound", True):
+                audio.play(sound.CUE_BREAK)
+        if event:
+            flash_phase_end()
         if event or pom.phase != pomodoro.IDLE:
             refresh_pomodoro()
         if tick % 5 == 0:
@@ -848,6 +964,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             except Exception:
                 pass
         on_stop()
+        audio.stop()
         stop.set()
         try:
             from . import sync as _sync
@@ -921,6 +1038,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                                        weight=ft.FontWeight.BOLD),
                                focus_field, short_field, long_field, every_field,
                                pomodoro_hint,
+                               sound_sw, flash_sw, music_sw, music_slider, music_field,
                                ft.Row([save_btn],
                                       alignment=ft.MainAxisAlignment.CENTER),
                                settings_msg], spacing=brand.px(8)),

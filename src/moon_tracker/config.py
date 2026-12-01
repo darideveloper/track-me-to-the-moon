@@ -16,6 +16,11 @@ DEFAULTS = {
     "pomodoro_short_break_sec": 300,
     "pomodoro_long_break_sec": 900,
     "pomodoro_long_break_every": 4,
+    "pomodoro_sound": True,
+    "pomodoro_flash": True,
+    "pomodoro_music": False,
+    "pomodoro_music_volume": 0.25,
+    "pomodoro_music_file": "",
 }
 
 # Previous defaults (pre reduce-capture-rates): migrated to new DEFAULTS on
@@ -96,13 +101,22 @@ def short_label(p: str | Path) -> str:
     except Exception:
         return str(p)
 
+def _toml_value(value) -> str:
+    """TOML literal for int, float, bool and str (bool must be lowercase)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return repr(value)
+
+
 def save(cfg: dict) -> None:
     """Write the whole config, same format `load()` has always produced."""
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w") as f:
         for k, v in cfg.items():
-            f.write(f'{k} = {v!r}\n'.replace("'", '"') if isinstance(v, str) else f"{k} = {v}\n")
+            f.write(f"{k} = {_toml_value(v)}\n")
 
 
 def load() -> dict:

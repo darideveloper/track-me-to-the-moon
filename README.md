@@ -94,6 +94,11 @@ pomodoro_focus_sec = 1500
 pomodoro_short_break_sec = 300
 pomodoro_long_break_sec = 900
 pomodoro_long_break_every = 4
+pomodoro_sound = true
+pomodoro_flash = true
+pomodoro_music = false
+pomodoro_music_volume = 0.25
+pomodoro_music_file = ""
 ```
 
 > Sparse sampling: ~10 activities/hour, ~4 screenshots/hour. Idle/activity
@@ -113,8 +118,32 @@ on their own. Closing the app forgets the cycle, and nothing new is uploaded:
 focus time is ordinary tracked sessions and breaks are the gaps between them.
 
 Durations are the four `pomodoro_*` keys above, edited in minutes from the ⚙
-settings screen; changes apply from the next phase. Each phase end shows an
-in-app toast plus a best-effort desktop notification.
+settings screen; changes apply from the next phase.
+
+### Phase-end cue
+
+A phase end is hard to miss even with the window covered:
+
+- **Sound:** a short chime, falling for the end of a focus and rising for the
+  end of a break. `pomodoro_sound = false` silences it. The tones are tiny
+  generated WAVs under `assets/sounds/` (no licence, no download).
+- **Flash:** the countdown line pulses three times and the header moon runs a
+  short cycle, never moving the layout. `pomodoro_flash = false` turns it off.
+- **Snack:** the toast carries a moon/sun icon and stays for 6 seconds.
+
+The desktop notification is still attempted, but it depends on an OS backend
+that many Linux desktops do not provide; the chime is what actually plays.
+
+### Focus music
+
+`pomodoro_music = true` plays a generated ambient drone (45 s seamless loop,
+built once into `<data-dir>/ambient.wav`) while a phase runs: full volume in a
+focus, ducked to 30% in a break, silent when nothing is counting down.
+`pomodoro_music_volume` sets the focus level (0.25 by default), and
+`pomodoro_music_file` points at your own track instead of the built-in bed.
+Relative paths are resolved from the working directory; leave it blank to use
+the generated loop. Music is off by default and never plays during plain
+tracking (Launch without a pomodoro phase).
 
 ## Permissions
 

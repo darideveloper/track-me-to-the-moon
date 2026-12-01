@@ -1,0 +1,142 @@
+"""Cues and the focus bed: the audio surface must never raise into the UI."""
+import sys
+import threading
+
+from moon_tracker import sound
+
+
+class FakeDevice:
+    def __init__(self, started=None):
+        self.generator = None
+        self.volume = None
+        self.stopped = False
+        self.closed = False
+        self._signal = started
+
+    def start(self, generator):
+        self.generator = generator
+        frame = getattr(generator, "gi_frame", None)
+        # miniaudio sends on the first callback: an unstarted generator raises.
+        self.primed = frame is not None and frame.f_lasti != -1
+        if self._signal is not None:
+            self._signal.set()
+
+    def set_master_volume(self, value):
+        self.volume = value
+
+    def stop(self):
+        self.stopped = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeInfo:
+    duration = 0.0
+
+
+class FakeEngine:
+    def __init__(self):
+        self.played = []
+        self.primed = []
+        self.done = threading.Event()
+        self.started = threading.Event()
+        self.devices = []
+
+    def get_file_info(self, path):
+        return FakeInfo()
+
+    def stream_file(self, path, **kwargs):
+        self.played.append(path)
+        self.done.set()
+
+        def stream():
+            self.primed.append(path)
+            while True:
+                yield b"\x00\x00"
+
+        return stream()
+
+    def PlaybackDevice(self, *a, **k):
+        device = FakeDevice(self.started)
+        self.devices.append(device)
+        return device
+
+
+def _audio(tmp_path, engine):
+    (tmp_path / "focus_done.wav").write_bytes(b"RIFF")
+    (tmp_path / "break_done.wav").write_bytes(b"RIFF")
+    (tmp_path / "ambient.wav").write_bytes(b"RIFF")
+    return sound.Audio(engine=engine, sounds_dir=tmp_path)
+
+
+def test_cue_plays_the_matching_file(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    assert audio.play(sound.CUE_FOCUS) is True
+    assert engine.done.wait(2)
+    assert [p.rsplit("/", 1)[-1] for p in engine.played] == ["focus_done.wav"]
+
+
+def test_unknown_cue_plays_nothing(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    assert audio.play("nope") is False
+    assert engine.played == []
+
+
+def test_missing_file_plays_nothing(tmp_path):
+    engine = FakeEngine()
+    audio = sound.Audio(engine=engine, sounds_dir=tmp_path)
+
+    assert audio.play(sound.CUE_FOCUS) is False
+    assert engine.played == []
+
+
+def test_bed_opens_one_device_and_stops_at_zero(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    audio.level(0.25)
+    audio.level(0.075)
+
+    assert len(engine.devices) == 1
+    assert engine.devices[0].volume == 0.075
+    assert engine.devices[0].stopped is False
+
+    audio.level(0)
+
+    assert engine.devices[0].stopped is True
+
+
+def test_missing_engine_stays_silent(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "miniaudio", None)
+    audio = sound.Audio(sounds_dir=tmp_path)
+
+    assert audio.play(sound.CUE_FOCUS) is False
+    audio.level(0.25)
+    audio.level(0)
+
+
+def test_cue_stream_is_primed_before_start(tmp_path):
+    """miniaudio's device sends on its first callback; an unstarted generator raises."""
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    assert audio.play(sound.CUE_FOCUS) is True
+    assert engine.started.wait(2)
+
+    assert engine.primed, "the cue stream was never started"
+    assert engine.devices[-1].primed is True
+
+
+def test_bed_stream_is_primed_before_start(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    audio.level(0.25)
+
+    assert engine.primed, "the bed stream was never started"
+    assert engine.devices[0].primed is True

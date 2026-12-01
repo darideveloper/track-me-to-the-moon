@@ -32,6 +32,8 @@ MOON_STOPPED = "\U0001F318"  # 🌘 waning crescent
 MOON_RECORDING = "\U0001F315"  # 🌕 full moon
 MOON_SYNCED = MOON_RECORDING
 MOON_PENDING = MOON_STOPPED
+# A phase end runs this cycle; the UI restores the real glyph afterwards.
+MOON_PULSE = ("\U0001F312", "\U0001F315", "\U0001F316")  # 🌒 🌕 🌖
 
 # UI scale: 1.0 = original 340x560 design. 0.75 = 75% of the original size.
 UI_SCALE = 0.75
