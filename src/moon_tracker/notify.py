@@ -50,7 +50,9 @@ def _send_desktop(title: str, message: str) -> bool:
     except Exception as exc:
         if not _missing_logged:
             _missing_logged = True
-            log.info("toasts off: desktop-notifier is not installed (%s)", exc)
+            # WARNING, not INFO: the app configures no logging, so INFO would
+            # be dropped and the reason for the missing toast never surface.
+            log.warning("toasts off: install the notifications extra (%s)", exc)
         return False
     try:
         DesktopNotifierSync(app_name=brand.DISPLAY_NAME).send(title=title, message=message)
