@@ -124,6 +124,12 @@ def default_height(m: dict) -> int:
     return int(m["core"] + m["sync"] + m["footer"] + m["label"] + 3 * m["row"])
 
 
+def min_window_height(metrics: dict | None = None) -> int:
+    """Smallest allowed window: core plus one row, so the flex list always exists."""
+    m = metrics or layout_metrics()
+    return m["core"] + m["row"]
+
+
 def blocks_visible(h: float, hint_needed: bool = False, metrics=None) -> dict:
     """Which blocks fit at window height `h` (whole rows only).
 
@@ -181,7 +187,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         page.window.width = brand.px(340)
         page.window.height = default_height(metrics)
         page.window.resizable = True
-        page.window.min_height = metrics["core"]  # scaled: counter + switch floor
+        page.window.min_height = min_window_height(metrics)  # no dead band: one row stays
         try:
             page.window.icon = str(brand.asset_path(desktop_entry.platform_icon_name()))
         except Exception:
@@ -268,7 +274,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                             size=brand.fs(12), visible=False, color=ft.Colors.AMBER)
     history_label = ft.Text("Last tracked times", size=brand.fs(14))
     history_divider = ft.Divider()
-    history = ft.ListView(expand=False, spacing=brand.px(4))
+    history = ft.ListView(expand=True, spacing=brand.px(4))
     footer_text = version_footer_text() + (f" · {ddir}" if dev else "")
     version_footer = ft.Text(footer_text, size=brand.fs(10),
                              color=brand.DARK_MUTED,
@@ -893,7 +899,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         version_footer,
     ]
     home_view.horizontal_alignment = ft.CrossAxisAlignment.CENTER
-    home_view.scroll = ft.ScrollMode.ADAPTIVE
+    home_view.scroll = None  # the list scrolls; the column owns the window height
     home_view.expand = True
     home_view.spacing = brand.px(6)
     settings_view.controls = [
@@ -967,14 +973,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         history_divider.visible = b["history_header"]
         history_label.visible = b["history_header"]
         history.visible = b["history"]
-        # Absorb the remainder so the window never ends in a visible gap, but
-        # only when it shows an essentially complete extra row — a two-thirds
-        # slice of a row cut by the footer reads as a layout bug. Clamp to the
-        # rows that exist.
-        grow = b["fill"] if b["fill"] >= metrics["row"] * 0.75 else 0
-        present = max(1, len(history.controls))
-        history.height = min(b["rows"] * metrics["row"] + grow,
-                             present * metrics["row"])
+        # The list is the flex child: it absorbs every leftover pixel and scrolls
+        # internally, so the footer always lands on the bottom edge.
         try:
             page.update()
         except Exception:

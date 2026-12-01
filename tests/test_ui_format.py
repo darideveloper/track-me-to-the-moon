@@ -115,6 +115,14 @@ def test_core_height_is_the_floor():
     assert ui.blocks_visible(m["core"] + m["row"] * 2, hint_needed=True)["history"] is True
 
 
+def test_min_window_height_shows_one_row():
+    from moon_tracker import ui
+
+    m = ui.layout_metrics()
+    assert ui.min_window_height(m) == m["core"] + m["row"]
+    assert ui.blocks_visible(ui.min_window_height(m), hint_needed=True)["history"] is True
+
+
 def test_fill_absorbs_the_remainder():
     from moon_tracker import ui
 
