@@ -3,7 +3,6 @@ odoo_project: Track Me to the Moon
 odoo_stage_done: Sprint Complete
 card_tag: desktop
 card_tag_extra: tool
-odoo_assignee_uid: 17
 <!-- daridev:end -->
 
 ## Card conventions
