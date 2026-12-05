@@ -5,11 +5,13 @@ import asyncio
 import os
 import sys
 import threading
+import webbrowser
 from datetime import datetime, timezone
 
 import flet as ft
 
-from . import ambient, brand, config, debuglog, desktop_entry, music, notify, pomodoro, sound, store, sync
+from . import ambient, brand, config, debuglog, desktop_entry, music, notify, pomodoro
+from . import presence, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -121,6 +123,7 @@ def _paint(page) -> None:
 
 PULSE_HOLD = 0.22  # seconds per tint; the whole flash lasts about 1.3 s
 PULSE_TINT = "#1B3A4B"  # sky at low alpha, safe over the night-sky header
+ROSTER_SCALE = 1.3  # the Team roster reads too small on a large monitor
 
 
 async def pulse_pomodoro(page, line, label, moon, restore, sleep_fn=asyncio.sleep):
@@ -340,6 +343,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                              **_hdr_icon)
     debug_btn = ft.IconButton(icon=ft.Icons.BUG_REPORT, tooltip="Debug: API log + manual send",
                               **_hdr_icon)
+    team_btn = ft.IconButton(icon=ft.Icons.GROUPS, tooltip="Team: who is working now",
+                             **_hdr_icon)
     # Row 2: moon + timer + status share one line (was three stacked rows).
     header_hero = ft.Row(
         [header_moon, timer_block,
@@ -351,7 +356,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     header = ft.Container(
         bgcolor=brand.NIGHT_SKY, border_radius=brand.px(16), padding=brand.px(12),
         content=ft.Column([
-            ft.Row([ft.Row([gear_btn, debug_btn], spacing=0), stars,
+            ft.Row([ft.Row([gear_btn, debug_btn, team_btn], spacing=0), stars,
                     ft.Row([sync_btn, theme_btn], spacing=0)],
                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             header_hero,
@@ -475,6 +480,8 @@ def main(page: ft.Page, data_dir=None) -> None:
     base_field = ft.TextField(label="API base URL", hint_text="https://api.example.com",
                               dense=True)
     user_field = ft.TextField(label="Employee ID", dense=True)
+    team_name_field = ft.TextField(label="Display name", hint_text="Ana", dense=True)
+    meet_field = ft.TextField(label="Meet link (blank = a fresh Jitsi room)", dense=True)
     token_field = ft.TextField(label="API token", password=True,
                                can_reveal_password=False, dense=True)
     _SCALE_KEYS = ("70", "75", "80", "85", "90", "100")
@@ -530,6 +537,10 @@ def main(page: ft.Page, data_dir=None) -> None:
         base_field.error_text = None
         user_field.value = s["user_id"]
         user_field.error_text = None
+        team_name_field.value = s["display_name"]
+        team_name_field.error_text = None
+        meet_field.value = s["meet_url"]
+        meet_field.error_text = None
         token_field.error_text = None
         scale_dd.value = scale_pct()
         focus_field.value = str(pom.focus_sec // 60)
@@ -559,7 +570,7 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     def show(view) -> None:
         """Exactly one view visible, so a new screen can never leave two open."""
-        for v in (home_view, settings_view, debug_view):
+        for v in (home_view, settings_view, debug_view, team_view):
             v.visible = v is view
         page.update()
 
@@ -574,6 +585,118 @@ def main(page: ft.Page, data_dir=None) -> None:
     def show_debug(_=None) -> None:
         refresh_debug_log()
         show(debug_view)
+
+    def show_team(_=None) -> None:
+        refresh_team()
+        show(team_view)
+
+    def _team_row(row) -> ft.Row:
+        me = bool(row.get("me"))
+        name = row.get("display_name") or row.get("user_id") or "?"
+        btn = ft.IconButton(icon=ft.Icons.CALL, tooltip="Call this teammate", disabled=me,
+                            icon_size=brand.px(16 * ROSTER_SCALE))
+        btn.on_click = lambda _e, uid=row.get("user_id"): on_call(uid)
+        return ft.Row(
+            [ft.Text(brand.MOON_RECORDING, size=brand.fs(12 * ROSTER_SCALE),
+                     color=brand.ACCENT_SKY),
+             ft.Column([ft.Text(name, size=brand.fs(12 * ROSTER_SCALE)),
+                        ft.Text("you" if me else row.get("user_id", ""),
+                                size=brand.fs(10 * ROSTER_SCALE), color=brand.DARK_MUTED)],
+                       spacing=0, tight=True),
+             ft.Container(expand=True), btn],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    def refresh_team() -> None:
+        """Roster rows are rebuilt only when the list actually changed."""
+        p = state.get("presence") or {}
+        roster = p.get("roster") or []
+        signature = tuple((r.get("user_id"), r.get("display_name"), bool(r.get("me")))
+                          for r in roster)
+        if signature != team_state["signature"]:
+            team_state["signature"] = signature
+            team_list.controls = [_team_row(r) for r in roster]
+        team_empty.visible = not roster
+        out = p.get("outgoing") or {}
+        note = {
+            "ringing": f"Ringing {out.get('callee')}…",
+            "accepted": f"{out.get('callee')} accepted",
+            "declined": f"{out.get('callee')} declined",
+            "expired": "No answer",
+        }.get(out.get("state"), "")
+        if not note and not p.get("online"):
+            note = "Offline — check the API settings"
+        team_note.value = note
+        team_note.visible = bool(note)
+
+    def on_call(user_id: str) -> None:
+        """Ring off the UI thread: the POST must never freeze the window."""
+        if not user_id:
+            return
+        threading.Thread(target=presence.place_call, args=(con, state, user_id),
+                         daemon=True, name="moon-call").start()
+        _snack(page, f"Ringing {user_id}…", icon=ft.Icons.CALL)
+
+    def _close_ring() -> None:
+        team_state["ring"] = None
+        team_state["deadline"] = None
+        audio.stop_ring()
+        try:
+            page.pop_dialog()
+        except Exception:
+            pass
+
+    def _ring_deadline(ring: dict):
+        """Local guard so a dead poll can never ring past the server's expiry."""
+        try:
+            return _parse(ring.get("expires_at", ""))
+        except Exception:
+            return None
+
+    def _answer_ring(action: str) -> None:
+        held = team_state["ring"] or {}
+        link = held.get("link") or ""
+        _close_ring()
+        if held.get("id") is None:
+            return
+        threading.Thread(target=presence.answer, args=(con, state, action, held["id"]),
+                         daemon=True, name="moon-answer").start()
+        if action == "accept" and link:
+            webbrowser.open(link)
+
+    def check_presence() -> None:
+        """Ring once per new call, and follow my outgoing call to its answer."""
+        p = state.get("presence") or {}
+        ring = p.get("ring") or {}
+        held = team_state["ring"] or {}
+        deadline = team_state.get("deadline")
+        if held and deadline is not None and datetime.now(timezone.utc) > deadline:
+            _close_ring()  # the poll failed or stalled: stop ringing, close the dialog
+            held = {}
+        if ring.get("id") is not None and not held:
+            team_state["ring"] = dict(ring)
+            team_state["deadline"] = _ring_deadline(ring)
+            ring_name.value = f"{ring.get('caller')} is calling"
+            page.show_dialog(ring_dialog)
+            _snack(page, f"{ring.get('caller')} is calling", icon=ft.Icons.PHONE)
+            if cfg.get("pomodoro_sound", True):
+                audio.start_ring()
+        elif held and ring.get("id") != held.get("id"):
+            _close_ring()  # declined, expired or answered elsewhere
+        out = p.get("outgoing") or {}
+        call_id = out.get("id")
+        state_name = out.get("state")
+        if call_id is not None and state_name in ("accepted", "declined", "expired") \
+                and call_id not in team_state["opened"]:
+            team_state["opened"].add(call_id)
+            if state_name == "accepted":
+                _snack(page, f"{out.get('callee')} accepted — opening the room",
+                       icon=ft.Icons.CALL)
+                if out.get("link"):
+                    webbrowser.open(out["link"])
+            else:
+                _snack(page, "Call declined" if state_name == "declined" else "No answer")
 
     def on_clock_toggle(_=None) -> None:
         """Preview the gate immediately, without waiting for Save."""
@@ -592,13 +715,16 @@ def main(page: ft.Page, data_dir=None) -> None:
         nonlocal metrics
         base = (base_field.value or "").strip()
         user = (user_field.value or "").strip()
+        display_name = (team_name_field.value or "").strip()
+        meet = (meet_field.value or "").strip()
         token = ((token_field.value or "").strip() if token_state["editing"]
                  else store.get_setting(con, "api_token"))
         errors = store.validate_settings(
-            {"api_base": base, "api_token": token, "user_id": user})
+            {"api_base": base, "api_token": token, "user_id": user, "meet_url": meet})
         base_field.error_text = errors.get("api_base")
         user_field.error_text = errors.get("user_id")
         token_field.error_text = errors.get("api_token")
+        meet_field.error_text = errors.get("meet_url")
         if errors:
             settings_msg.value = "Fix the highlighted fields."
             page.update()
@@ -678,6 +804,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         refresh_clock()
         store.set_setting(con, "api_base", base)
         store.set_setting(con, "user_id", user)
+        store.set_setting(con, "display_name", display_name)
+        store.set_setting(con, "meet_url", meet)
         if token_state["editing"]:
             store.set_setting(con, "api_token", token)
         refresh_settings()
@@ -939,6 +1067,25 @@ def main(page: ft.Page, data_dir=None) -> None:
     home_view = ft.Column([], visible=True)
     settings_view = ft.Column([], visible=False)
     debug_view = ft.Column([], visible=False)
+    team_view = ft.Column([], visible=False)
+
+    # --- Team: roster rows, plus the ring dialog and its chime ---
+    team_back_btn = ft.TextButton("‹ Back")
+    team_note = ft.Text("", size=brand.fs(11 * ROSTER_SCALE), color=brand.DARK_MUTED,
+                        visible=False)
+    team_empty = ft.Text("No one else is tracking right now.",
+                         size=brand.fs(11 * ROSTER_SCALE), color=brand.DARK_MUTED)
+    team_list = ft.ListView(expand=True, spacing=brand.px(4 * ROSTER_SCALE))
+    team_state = {"signature": None, "ring": None, "deadline": None, "opened": set()}
+    ring_name = ft.Text("", size=brand.fs(13))
+    ring_accept = ft.FilledButton("Accept")
+    ring_decline = ft.OutlinedButton("Decline")
+    ring_dialog = ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Incoming call"),
+        content=ring_name,
+        actions=[ring_decline, ring_accept],
+    )
 
     def refresh_history() -> None:
         if closing.is_set():
@@ -1049,6 +1196,10 @@ def main(page: ft.Page, data_dir=None) -> None:
             refresh_clock()
         if tick % 5 == 0:
             refresh_history()
+        check_presence()
+        if team_view.visible:
+            refresh_team()
+            _paint(page)
         if tick % 2 == 0:
             try:
                 if debug_view.visible:
@@ -1070,6 +1221,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             except Exception:
                 pass
         on_stop()
+        audio.stop_ring()
         audio.stop()
         stop.set()
         try:
@@ -1135,7 +1287,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                alignment=ft.MainAxisAlignment.START),
         ft.Card(content=ft.Container(
             padding=brand.px(12),
-            content=ft.Column([base_field, user_field, token_field,
+            content=ft.Column([base_field, user_field, team_name_field, meet_field,
+                               token_field,
                                ft.Row([token_change_btn],
                                       alignment=ft.MainAxisAlignment.END),
                                scale_dd, scale_hint,
@@ -1186,7 +1339,22 @@ def main(page: ft.Page, data_dir=None) -> None:
     debug_view.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
     debug_view.scroll = ft.ScrollMode.ADAPTIVE
     debug_view.expand = True
-    page.add(home_view, settings_view, debug_view)
+    team_view.controls = [
+        ft.Row([team_back_btn,
+                ft.Text("Team", size=brand.fs(14 * ROSTER_SCALE), weight=ft.FontWeight.BOLD)],
+               alignment=ft.MainAxisAlignment.START),
+        team_note,
+        team_empty,
+        team_list,
+    ]
+    team_view.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
+    team_view.scroll = ft.ScrollMode.ADAPTIVE
+    team_view.expand = True
+    team_btn.on_click = show_team
+    team_back_btn.on_click = show_home
+    ring_accept.on_click = lambda _e: _answer_ring("accept")
+    ring_decline.on_click = lambda _e: _answer_ring("decline")
+    page.add(home_view, settings_view, debug_view, team_view)
 
     def apply_layout(h: float) -> None:
         """Show/hide optional blocks so the counter+switch core always fits.

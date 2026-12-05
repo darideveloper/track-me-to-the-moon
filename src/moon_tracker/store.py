@@ -26,7 +26,9 @@ CREATE INDEX IF NOT EXISTS idx_screenshots_pending ON screenshots(uploaded, id);
 CREATE INDEX IF NOT EXISTS idx_screenshots_uploaded_at ON screenshots(uploaded, uploaded_at);
 """
 
-SETTINGS_KEYS = frozenset({"api_base", "api_token", "user_id"})
+SETTINGS_KEYS = frozenset(
+    {"api_base", "api_token", "user_id", "display_name", "meet_url"}
+)
 
 _OUTBOX_TABLES = frozenset({"sessions", "activities", "screenshots"})
 
@@ -309,4 +311,9 @@ def validate_settings(s: dict) -> dict[str, str]:
         errors["api_token"] = "required"
     if not s.get("user_id", "").strip():
         errors["user_id"] = "required"
+    meet = s.get("meet_url", "").strip()
+    if meet:
+        m = urlparse(meet)
+        if m.scheme not in ("http", "https") or not m.netloc:
+            errors["meet_url"] = "must be an http(s) URL"
     return errors

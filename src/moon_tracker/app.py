@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import brand, collect, config, idle, shots, store, sync
+from . import brand, collect, config, idle, presence, shots, store, sync
 
 
 def _now() -> str:
@@ -41,6 +41,7 @@ def start_background_threads(con, cfg: dict, state: dict, stop: threading.Event,
         threading.Thread(target=workers, daemon=True),
         threading.Thread(target=sync.loop, args=(con, cfg, stop),
                          kwargs={"control": state.get("sync_control")}, daemon=True),
+        threading.Thread(target=presence.loop, args=(con, state, stop), daemon=True),
     ]
     for t in threads:
         t.start()

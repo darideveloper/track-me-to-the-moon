@@ -1,6 +1,7 @@
 """Cues and the focus bed: the audio surface must never raise into the UI."""
 import sys
 import threading
+import time
 
 from moon_tracker import sound
 
@@ -66,8 +67,62 @@ class FakeEngine:
 def _audio(tmp_path, engine):
     (tmp_path / "focus_done.wav").write_bytes(b"RIFF")
     (tmp_path / "break_done.wav").write_bytes(b"RIFF")
+    (tmp_path / "ring.wav").write_bytes(b"RIFF")
     (tmp_path / "ambient.wav").write_bytes(b"RIFF")
     return sound.Audio(engine=engine, sounds_dir=tmp_path)
+
+
+def _wait_no_ring(timeout: float = 2.0) -> list:
+    """Let any loop left by an earlier test finish before counting threads."""
+    end = time.time() + timeout
+    live = [t for t in threading.enumerate() if t.name == "moon-ring"]
+    while live and time.time() < end:
+        time.sleep(0.05)
+        live = [t for t in threading.enumerate() if t.name == "moon-ring"]
+    return live
+
+
+def test_the_call_ring_cue_ships_and_plays(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    assert audio.play(sound.CUE_RING) is True
+    assert engine.done.wait(2)
+    assert [p.rsplit("/", 1)[-1] for p in engine.played] == ["ring.wav"]
+
+
+def test_the_ring_repeats_until_stopped(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+
+    assert audio.start_ring() is True
+    time.sleep(2.6)  # rings at ~1.0 s and ~2.1 s (1 s of silence + 0.12 s playback)
+    audio.stop_ring()
+    played = len(engine.played)
+    assert played >= 2  # it really loops, one second apart
+    time.sleep(0.6)
+    assert len(engine.played) <= played + 1  # only the file already in flight
+
+
+def test_a_second_start_does_not_stack_a_second_ring(tmp_path):
+    engine = FakeEngine()
+    audio = _audio(tmp_path, engine)
+    _wait_no_ring()
+
+    assert audio.start_ring() is True
+    assert audio.start_ring() is True
+    time.sleep(0.2)
+    loops = [t for t in threading.enumerate() if t.name == "moon-ring"]
+    audio.stop_ring()
+    assert len(loops) == 1
+
+
+def test_a_ring_without_its_file_stays_silent(tmp_path):
+    _wait_no_ring()
+    audio = sound.Audio(engine=FakeEngine(), sounds_dir=tmp_path)  # no ring.wav
+
+    assert audio.start_ring() is False
+    assert _wait_no_ring() == []
 
 
 def test_cue_plays_the_matching_file(tmp_path):

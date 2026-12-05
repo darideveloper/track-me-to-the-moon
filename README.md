@@ -76,13 +76,29 @@ Config, data, and shots dirs are auto-created on first start.
 
 ## Settings
 
-Identity and API settings (`api_base`, `api_token`, `user_id`) live in the
-database (`settings` table in `tracker.db`) and are edited from the ⚙
-settings screen in the Flet window (Save validates: `api_base` must be an
-`http(s)` URL, token and employee ID non-empty; tracking can't Start until
-valid). The token shows as `••••` after save and changes only via Change.
+Identity and API settings (`api_base`, `api_token`, `user_id`, `display_name`,
+`meet_url`) live in the database (`settings` table in `tracker.db`) and are
+edited from the ⚙ settings screen in the Flet window (Save validates:
+`api_base` must be an `http(s)` URL, token and employee ID non-empty, the Meet
+link empty or `http(s)`; tracking can't Start until valid). The token shows as
+`••••` after save and changes only via Change.
 Leftover copies of those keys in old `config.toml` files are ignored.
 Deleting `tracker.db` resets settings. Timing intervals stay in `config.toml`.
+
+## Team
+
+The 👥 button lists who is tracking right now. Every app posts a heartbeat with
+its display name every 5 s, and a teammate drops off 15 s after the last one, so
+a stopped or closed app leaves the list on its own. Pressing the call icon rings
+the other app with a dialog, a toast and a repeating chime until it is accepted,
+declined, or 45 s pass; accepting opens the same room in both browsers.
+
+The Meet link in ⚙ is the room a call **from you** opens: put your own Meet link
+(`https://meet.google.com/...`) there and whoever you call joins that same room.
+Leave it blank and each call mints a fresh Jitsi room
+(`https://meet.jit.si/moon-tracker-<random>`) instead. The backend side is
+`POST /v1/presence` and `POST /v1/calls`, on the same `api_base` and token as the
+rest of the tracker.
 
 ## Config keys
 

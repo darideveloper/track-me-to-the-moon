@@ -17,10 +17,11 @@ OUT = ROOT / "assets" / "sounds"
 RATE = 44100
 NOTES = {"A5": 880.0, "E5": 659.255, "C5": 523.251, "G5": 783.991}
 
-# (filename, [(note, seconds), ...]) — focus falls, break rises.
+# (filename, [(note, seconds), ...]) — focus falls, break rises, a call rings.
 CUES = {
     "focus_done.wav": [("A5", 0.22), ("E5", 0.23)],
     "break_done.wav": [("E5", 0.22), ("A5", 0.23)],
+    "ring.wav": [("C5", 0.15), ("E5", 0.15), ("C5", 0.15), ("E5", 0.15)],
 }
 
 

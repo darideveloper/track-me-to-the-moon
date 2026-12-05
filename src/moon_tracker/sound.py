@@ -18,7 +18,9 @@ log = logging.getLogger("moon_tracker.sound")
 
 CUE_FOCUS = "focus_done"
 CUE_BREAK = "break_done"
-_FILES = {CUE_FOCUS: "focus_done.wav", CUE_BREAK: "break_done.wav"}
+CUE_RING = "ring"
+RING_GAP = 1.0  # seconds of silence before each repeat, so a ring is a ring and not a drone
+_FILES = {CUE_FOCUS: "focus_done.wav", CUE_BREAK: "break_done.wav", CUE_RING: "ring.wav"}
 
 
 def _started(engine, path) -> object:
@@ -55,6 +57,8 @@ class Audio:
         self._bed_dead = False
         self._bed = None
         self._level = 0.0
+        self._ringing = threading.Event()
+        self._ring_stop = threading.Event()
 
     def _eng(self):
         if self._dead:
@@ -87,6 +91,37 @@ class Audio:
         threading.Thread(target=self._play_once, args=(engine, str(path)),
                          daemon=True, name="moon-cue").start()
         return True
+
+    def start_ring(self, name: str = CUE_RING) -> bool:
+        """Repeat the call cue until `stop_ring()`: a ring that dies is a missed call.
+
+        Idempotent: a second call while ringing does nothing, so a 5 s poll can
+        ask on every tick without stacking loops on top of each other.
+        """
+        if self._ringing.is_set():
+            return True
+        engine = self._eng()
+        if engine is None:
+            return False
+        path = self._cue_path(name)
+        if path is None:
+            return False
+        self._ring_stop.clear()
+        self._ringing.set()
+        threading.Thread(target=self._ring_loop, args=(engine, str(path)),
+                         daemon=True, name="moon-ring").start()
+        return True
+
+    def stop_ring(self) -> None:
+        """Silence the loop now; the file in flight finishes on its own (~0.6 s)."""
+        self._ringing.clear()
+        self._ring_stop.set()
+
+    def _ring_loop(self, engine, path: str) -> None:
+        while self._ringing.is_set():
+            if self._ring_stop.wait(RING_GAP):
+                return  # stopped during the silence before the next ring
+            self._play_once(engine, path)
 
     @staticmethod
     def _play_once(engine, path: str) -> None:
