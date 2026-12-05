@@ -39,6 +39,17 @@ class ApiEvent:
     auth: str = "missing"  # "present" | "missing"
 
 
+@dataclass
+class ObjectResult:
+    """Answer of a single-object POST (presence, calls): body kept, token never."""
+
+    ok: bool = False
+    data: dict | None = None
+    status: int | None = None
+    error: str = ""
+    auth_error: bool = False
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -150,8 +161,60 @@ def _post_json(path: str, api_base: str, token: str, items: list[dict],
     return res
 
 
-def post_sessions(api_base: str, token: str, rows: list[dict], emit=None) -> SyncResult:
-    return _post_json("/v1/sessions", api_base, token, rows, emit=emit)
+def post_object(path: str, api_base: str, token: str, payload: dict,
+                emit=None) -> ObjectResult:
+    """POST one JSON object and keep the parsed body (presence, calls).
+
+    Not an ingest path: no `items`, no ack list, so the body is returned as-is
+    and only `ok` is judged here. Every attempt lands in the debug ring.
+    """
+    auth = "present" if token else "missing"
+    req_preview = _preview_items(payload, token)
+
+    def failed(error: str, status: int | None = None) -> ObjectResult:
+        res = ObjectResult(ok=False, status=status, error=error,
+                           auth_error=status in (401, 403))
+        _emit_safe(emit, ApiEvent(ts=_now(), method="POST", path=path,
+                                 item_count=1, status=status, ok=False,
+                                 error=error, req_preview=req_preview,
+                                 res_preview="", auth=auth))
+        return res
+
+    if not api_base:
+        return failed("no api_base")
+    try:
+        r = requests.post(
+            f"{api_base.rstrip('/')}{path}",
+            json=payload,
+            headers=_headers(token),
+            timeout=TIMEOUT,
+        )
+    except requests.Timeout:
+        return failed("timeout")
+    except Exception as e:
+        return failed(str(e)[:200])
+
+    status = r.status_code
+    try:
+        raw = getattr(r, "text", "")
+    except Exception:
+        raw = ""
+    try:
+        body = r.json()
+    except Exception:
+        body = None
+    ok = 200 <= status < 300 and isinstance(body, dict) and body.get("ok") is True
+    error = "" if ok else (body.get("error") if isinstance(body, dict) else "") or f"http {status}"
+    res = ObjectResult(ok=ok, data=body if isinstance(body, dict) else None,
+                       status=status, error=error, auth_error=status in (401, 403))
+    _emit_safe(emit, ApiEvent(ts=_now(), method="POST", path=path,
+                             item_count=1, status=status, ok=ok,
+                             error=res.error, req_preview=req_preview,
+                             res_preview=_preview_body(raw), auth=auth))
+    return res
+
+
+def post_sessions(api_base: str, token: str, rows: list[dict], emit=None) -> SyncResult:    return _post_json("/v1/sessions", api_base, token, rows, emit=emit)
 
 
 def post_activities(api_base: str, token: str, rows: list[dict], emit=None) -> SyncResult:

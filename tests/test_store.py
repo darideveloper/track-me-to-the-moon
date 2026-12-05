@@ -73,7 +73,9 @@ def test_settings_table_autocreates_on_old_db(tmp_path):
     con0.commit()
     con0.close()
     con = store.connect(db)
-    assert store.get_settings_dict(con) == {"api_base": "", "api_token": "", "user_id": ""}
+    assert store.get_settings_dict(con) == {
+        "api_base": "", "api_token": "", "display_name": "", "meet_url": "", "user_id": "",
+    }
     assert con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
     con.close()
 
