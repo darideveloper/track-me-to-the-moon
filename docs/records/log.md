@@ -11,3 +11,7 @@ Decided: docs/decisions/0001-retire-openspec.md
 Shipped: 25 hand-verified CC0 / CC BY focus tracks behind a checked catalogue, the missing-extra warning for real OS toasts, and the clock-off settings gate — `1d2d82e`, merged to `main`, 161 tests green, re-review passed locally.
 Decided: docs/decisions/0002-bundled-music-licensing.md
 
+## team-presence-calls — 2026-12-05
+Shipped: live presence (5 s heartbeat, 15 s roster) and one-to-one calls (45 s ring, 1 s chime loop, one Meet or Jitsi link opened on both sides) — backend `08014b5` on master, desktop `b655ffb` on main, 48 + 177 tests, 8 probes re-run against main before review.
+Decided: docs/decisions/0003-presence-and-call-links.md
+
