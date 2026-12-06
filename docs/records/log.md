@@ -19,3 +19,6 @@ Decided: docs/decisions/0003-presence-and-call-links.md
 ## frozen-clock-ticker-guard — 2026-12-06
 Shipped: the ring dialog is rebuilt per call and the UI ticker logs instead of dying, so neither a second call nor an unexpected UI error can freeze the day total or the pomodoro — `29915ea`, 178 tests green; the in-app two-ring probe is still pending.
 Decided: docs/decisions/0004-ring-dialog-and-ticker-guard.md
+
+## break-knob-cue — 2026-12-06
+Shipped: the break knob rests at the right end with the waning crescent turned 180° on the knob and in the header, and every cue keeps its device open 0.8 s past the file so a suspended or Bluetooth sink is heard; a cue that cannot play now logs its reason — `8bc9c41` on main, 180 tests green, the break-end chime confirmed on the merged build.
