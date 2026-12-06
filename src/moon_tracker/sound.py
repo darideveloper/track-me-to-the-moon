@@ -84,9 +84,11 @@ class Audio:
         """Play one cue on a daemon thread. False when it cannot play."""
         engine = self._eng()
         if engine is None:
+            log.warning("cue %s skipped: no audio engine", name)
             return False
         path = self._cue_path(name)
         if path is None:
+            log.warning("cue %s skipped: %s not found", name, _FILES.get(name) or name)
             return False
         threading.Thread(target=self._play_once, args=(engine, str(path)),
                          daemon=True, name="moon-cue").start()
@@ -113,7 +115,7 @@ class Audio:
         return True
 
     def stop_ring(self) -> None:
-        """Silence the loop now; the file in flight finishes on its own (~0.6 s)."""
+        """Silence the loop now; the file in flight finishes on its own (~1.4 s)."""
         self._ringing.clear()
         self._ring_stop.set()
 
@@ -135,7 +137,7 @@ class Audio:
         try:
             device = engine.PlaybackDevice()
             device.start(_started(engine, path))
-            time.sleep(duration + 0.12)
+            time.sleep(duration + 0.8)
         except Exception as exc:
             log.debug("cue failed: %s", exc)
         finally:

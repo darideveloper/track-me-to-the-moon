@@ -1,4 +1,5 @@
 """Cues and the focus bed: the audio surface must never raise into the UI."""
+import logging
 import sys
 import threading
 import time
@@ -96,7 +97,7 @@ def test_the_ring_repeats_until_stopped(tmp_path):
     audio = _audio(tmp_path, engine)
 
     assert audio.start_ring() is True
-    time.sleep(2.6)  # rings at ~1.0 s and ~2.1 s (1 s of silence + 0.12 s playback)
+    time.sleep(3.4)  # rings at ~1.0 s and ~2.8 s (1 s of silence + 0.8 s in flight)
     audio.stop_ring()
     played = len(engine.played)
     assert played >= 2  # it really loops, one second apart
@@ -142,12 +143,14 @@ def test_unknown_cue_plays_nothing(tmp_path):
     assert engine.played == []
 
 
-def test_missing_file_plays_nothing(tmp_path):
+def test_missing_file_plays_nothing(tmp_path, caplog):
     engine = FakeEngine()
     audio = sound.Audio(engine=engine, sounds_dir=tmp_path)
 
-    assert audio.play(sound.CUE_FOCUS) is False
+    with caplog.at_level(logging.WARNING, logger="moon_tracker.sound"):
+        assert audio.play(sound.CUE_FOCUS) is False
     assert engine.played == []
+    assert "cue focus_done" in caplog.text
 
 
 def test_bed_opens_one_device_and_stops_at_zero(tmp_path):
@@ -166,13 +169,15 @@ def test_bed_opens_one_device_and_stops_at_zero(tmp_path):
     assert engine.devices[0].stopped is True
 
 
-def test_missing_engine_stays_silent(tmp_path, monkeypatch):
+def test_missing_engine_stays_silent(tmp_path, monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "miniaudio", None)
     audio = sound.Audio(sounds_dir=tmp_path)
 
-    assert audio.play(sound.CUE_FOCUS) is False
+    with caplog.at_level(logging.WARNING, logger="moon_tracker.sound"):
+        assert audio.play(sound.CUE_FOCUS) is False
     audio.level(0.25)
     audio.level(0)
+    assert "cue focus_done" in caplog.text
 
 
 def test_cue_stream_is_primed_before_start(tmp_path):
@@ -185,6 +190,20 @@ def test_cue_stream_is_primed_before_start(tmp_path):
 
     assert engine.primed, "the cue stream was never started"
     assert engine.devices[-1].primed is True
+
+
+def test_every_cue_outlives_its_file(tmp_path, monkeypatch):
+    """A suspended or Bluetooth sink wakes late: the device must stay open."""
+    engine = FakeEngine()
+    info = type("Info", (), {"duration": 0.45})()
+    engine.get_file_info = lambda path: info
+    slept = []
+    monkeypatch.setattr(sound.time, "sleep", lambda s: slept.append(s))
+
+    sound.Audio._play_once(engine, str(tmp_path / "break_done.wav"))
+
+    assert slept and slept[-1] >= 0.45 + 0.5
+    assert engine.devices[-1].closed
 
 
 def test_bed_stream_is_primed_before_start(tmp_path):
