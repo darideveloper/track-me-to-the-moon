@@ -15,3 +15,7 @@ Decided: docs/decisions/0002-bundled-music-licensing.md
 Shipped: live presence (5 s heartbeat, 15 s roster) and one-to-one calls (45 s ring, 1 s chime loop, one Meet or Jitsi link opened on both sides) — backend `08014b5` on master, desktop `b655ffb` on main, 48 + 177 tests, 8 probes re-run against main before review.
 Decided: docs/decisions/0003-presence-and-call-links.md
 
+
+## frozen-clock-ticker-guard — 2026-12-06
+Shipped: the ring dialog is rebuilt per call and the UI ticker logs instead of dying, so neither a second call nor an unexpected UI error can freeze the day total or the pomodoro — `29915ea`, 178 tests green; the in-app two-ring probe is still pending.
+Decided: docs/decisions/0004-ring-dialog-and-ticker-guard.md

@@ -61,6 +61,7 @@ in git history at commit `0b7c971` (`git show 0b7c971:openspec/specs/<domain>/sp
 - **Unchanged background tracking** — The system SHALL continue polling the active app every `poll_interval_sec`, flagging idle via `idle_after_sec`, taking screenshots every `screenshot_interval_sec` (with jitter), and queueing uploads offline — identical to current tray behavior.
 - **Version footer in tracker window** — The system SHALL display the runtime version string as a small footer/status line in the Flet tracker window. WHEN running on a non-default data dir, the footer SHALL append `· <absolute data-dir path>`.
 - **URL recording toggle in settings** — The system SHALL show a small URL-recording toggle button in the settings view (default ON) that persists immediately and takes effect on the next collector poll without restart, without changing today's total, toggle-launch, or history behavior.
+- **Ticker resilience** — A failing UI tick SHALL be logged and SHALL NOT stop the one-second ticker, so the day total and the pomodoro keep updating.
 
 ## module-rename
 
@@ -143,6 +144,7 @@ in git history at commit `0b7c971` (`git show 0b7c971:openspec/specs/<domain>/sp
 - **Live presence heartbeat and roster** — While the app runs it SHALL post a presence heartbeat every 5 seconds carrying its display name and whether it is tracking; the roster SHALL list only users who are tracking and whose last heartbeat is at most 15 seconds old, so a stopped or closed app leaves the list without any cleanup pass.
 - **Team view** — The system SHALL provide a Team view reached from a people icon in the header that lists the roster with each teammate's display name and a call action, marks the caller's own row, and shows an offline note when the heartbeat cannot be sent.
 - **One-to-one call ring** — A call SHALL be created against another token owner with the caller's link, ring the callee with an in-app dialog, a toast and a looping chime until it is accepted, declined or the 45-second expiry passes, and then open the same link in both browsers only on accept; declined, expired and unanswered calls SHALL open nothing.
+- **Ring dialog per call** — Every new call SHALL show its own ring dialog, even when an earlier call in the same session was already accepted or closed.
 - **Same link for both sides** — The caller SHALL send its stored Meet link and, when it has none, a freshly minted Jitsi room, so the invitation carries one room URL that both sides open.
 - **Authenticated presence and call endpoints** — The backend SHALL serve `/v1/presence` (heartbeat, roster and my pending ring) and `/v1/calls` (create, accept, decline, status) behind the same Bearer token as ingest, deriving the caller from the token owner and ignoring any identity in the body.
 
