@@ -1,5 +1,6 @@
 """A phase end plays its cue once; manual stops and idle ticks stay silent."""
 import asyncio
+import math
 
 import pytest
 
@@ -225,6 +226,11 @@ def _knob(app):
     return app["home"].controls[1].content.controls[1]
 
 
+def _header_moon(app):
+    """The moon in the header hero: the same glyph language as the pill knob."""
+    return app["home"].controls[0].content.controls[1].controls[0]
+
+
 def test_pill_starts_the_cycle_when_the_clock_is_on(monkeypatch, tmp_path):
     app = _build(monkeypatch, tmp_path)
     monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
@@ -252,8 +258,28 @@ def test_pill_walks_the_cycle_focus_break_idle(monkeypatch, tmp_path):
     track.on_click(None)                  # break
     assert pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)
     assert caption.value == "Tap to end break"
-    assert _knob(app).left == ui.track_geometry()["knob_mid"]
+    assert _knob(app).left == ui.track_geometry()["knob_right"]
 
     track.on_click(None)                  # end the break
     assert pom.phase == pomodoro.IDLE
     assert caption.value == "Tap to Launch"
+
+
+def test_a_break_turns_both_moons_half_a_turn(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    track, _ = _pill(app)
+
+    track.on_click(None)                  # focus
+    assert _knob(app).content.rotate is None
+    clock.now += pom.focus_sec
+    tick(1)                               # focus expires
+    track.on_click(None)                  # break
+
+    assert _knob(app).content.rotate.angle == pytest.approx(math.pi)
+    assert _header_moon(app).rotate.angle == pytest.approx(math.pi)
+
+    track.on_click(None)                  # end the break
+    assert _knob(app).content.rotate is None
+    assert _header_moon(app).rotate is None

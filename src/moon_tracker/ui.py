@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import sys
 import threading
@@ -167,7 +168,7 @@ def clock_view(running: bool, phase: str, last_event: str | None,
         return {"kind": "focus", "knob": "right", "caption": brand.LAND_LABEL,
                 "tooltip": brand.LAND_TOOLTIP, "status": "Recording", "tone": "focus"}
     if phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
-        return {"kind": "break", "knob": "middle", "caption": "Tap to end break",
+        return {"kind": "break", "knob": "right", "caption": "Tap to end break",
                 "tooltip": "Click to end the break", "status": "On break", "tone": "break"}
     if clock_on and last_event == pomodoro.FOCUS_DONE:
         return {"kind": "break_next", "knob": "left", "caption": "Tap for a break",
@@ -443,6 +444,9 @@ def main(page: ft.Page, data_dir=None) -> None:
         kind = view["kind"]
         header_moon.value = brand.header_moon(state["running"])
         knob_label.value = brand.header_moon(state["running"])
+        flipped = ft.Rotate(math.pi) if kind == "break" else None
+        header_moon.rotate = flipped
+        knob_label.rotate = flipped
         knob.left = {"left": geo["knob_left"], "middle": geo["knob_mid"],
                      "right": geo["knob_right"]}[view["knob"]]
         tone = {"focus": brand.ACCENT_SKY, "break": ft.Colors.AMBER,

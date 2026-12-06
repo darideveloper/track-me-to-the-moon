@@ -135,7 +135,7 @@ control, and the countdown line under the clock does exactly the same thing:
 | idle | left | `Tap to Launch` | starts tracking **and** a focus |
 | focus | right, sky | `Tap to Land` | lands the session, cancels the focus |
 | focus ended | left | `Tap for a break` | starts the break, nothing is recorded |
-| break | middle, amber | `Tap to end break` | ends the break, back to idle |
+| break | right, amber, moon turned 180° | `Tap to end break` | ends the break, back to idle |
 
 Phases never advance on their own: after a focus the switch waits for you, so
 the app never records time you did not start. A focus expiry lands the
