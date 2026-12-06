@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sys
 import threading
@@ -14,6 +15,8 @@ from . import ambient, brand, config, debuglog, desktop_entry, music, notify, po
 from . import presence, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
+
+log = logging.getLogger("moon_tracker.ui")
 
 
 def version_footer_text() -> str:
@@ -72,7 +75,12 @@ async def _run_ticker_until_closed(closing: threading.Event, on_tick,
         if closing.is_set():
             return
         tick += 1
-        on_tick(tick)
+        try:
+            on_tick(tick)
+        except Exception:
+            # ponytail: one bad tick must never kill the only task that
+            # refreshes the day total and the pomodoro; log and keep ticking.
+            log.exception("ui tick failed")
 
 
 def _begin_close(closing: threading.Event, lock: threading.Lock, lifecycle: dict) -> bool:
@@ -639,6 +647,11 @@ def main(page: ft.Page, data_dir=None) -> None:
         _snack(page, f"Ringing {user_id}…", icon=ft.Icons.CALL)
 
     def _close_ring() -> None:
+        held = team_state["ring"] or {}
+        if held.get("id") is not None:
+            # The poll keeps reporting this ring for up to 5 s after we answer
+            # it; remembering the id stops the dialog from popping back up.
+            team_state["ignored"] = held["id"]
         team_state["ring"] = None
         team_state["deadline"] = None
         audio.stop_ring()
@@ -665,6 +678,19 @@ def main(page: ft.Page, data_dir=None) -> None:
         if action == "accept" and link:
             webbrowser.open(link)
 
+    def _ring_dialog(caller: str) -> ft.AlertDialog:
+        """Fresh dialog per ring: Flet keeps a shown dialog in its stack, so
+        showing the same instance twice raises 'Dialog is already opened'."""
+        return ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Incoming call"),
+            content=ft.Text(f"{caller} is calling", size=brand.fs(13)),
+            actions=[
+                ft.OutlinedButton("Decline", on_click=lambda _e: _answer_ring("decline")),
+                ft.FilledButton("Accept", on_click=lambda _e: _answer_ring("accept")),
+            ],
+        )
+
     def check_presence() -> None:
         """Ring once per new call, and follow my outgoing call to its answer."""
         p = state.get("presence") or {}
@@ -674,12 +700,13 @@ def main(page: ft.Page, data_dir=None) -> None:
         if held and deadline is not None and datetime.now(timezone.utc) > deadline:
             _close_ring()  # the poll failed or stalled: stop ringing, close the dialog
             held = {}
-        if ring.get("id") is not None and not held:
+        if (ring.get("id") is not None and not held
+                and ring.get("id") != team_state.get("ignored")):
+            caller = ring.get("caller") or "Someone"
+            page.show_dialog(_ring_dialog(caller))  # show first: a raise leaves it unheld
             team_state["ring"] = dict(ring)
             team_state["deadline"] = _ring_deadline(ring)
-            ring_name.value = f"{ring.get('caller')} is calling"
-            page.show_dialog(ring_dialog)
-            _snack(page, f"{ring.get('caller')} is calling", icon=ft.Icons.PHONE)
+            _snack(page, f"{caller} is calling", icon=ft.Icons.PHONE)
             if cfg.get("pomodoro_sound", True):
                 audio.start_ring()
         elif held and ring.get("id") != held.get("id"):
@@ -1076,16 +1103,8 @@ def main(page: ft.Page, data_dir=None) -> None:
     team_empty = ft.Text("No one else is tracking right now.",
                          size=brand.fs(11 * ROSTER_SCALE), color=brand.DARK_MUTED)
     team_list = ft.ListView(expand=True, spacing=brand.px(4 * ROSTER_SCALE))
-    team_state = {"signature": None, "ring": None, "deadline": None, "opened": set()}
-    ring_name = ft.Text("", size=brand.fs(13))
-    ring_accept = ft.FilledButton("Accept")
-    ring_decline = ft.OutlinedButton("Decline")
-    ring_dialog = ft.AlertDialog(
-        modal=True,
-        title=ft.Text("Incoming call"),
-        content=ring_name,
-        actions=[ring_decline, ring_accept],
-    )
+    team_state = {"signature": None, "ring": None, "deadline": None,
+                  "ignored": None, "opened": set()}
 
     def refresh_history() -> None:
         if closing.is_set():
@@ -1352,8 +1371,6 @@ def main(page: ft.Page, data_dir=None) -> None:
     team_view.expand = True
     team_btn.on_click = show_team
     team_back_btn.on_click = show_home
-    ring_accept.on_click = lambda _e: _answer_ring("accept")
-    ring_decline.on_click = lambda _e: _answer_ring("decline")
     page.add(home_view, settings_view, debug_view, team_view)
 
     def apply_layout(h: float) -> None:

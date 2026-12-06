@@ -56,6 +56,27 @@ def test_ticker_does_not_refresh_after_close_begins():
     assert ticks == []
 
 
+def test_a_failing_tick_does_not_stop_the_clock():
+    """One bad tick used to kill the task that refreshes both counters."""
+    closing = threading.Event()
+    ticks = []
+    sleeps = []
+
+    async def sleep_then_close(_):
+        sleeps.append(1)
+        if len(sleeps) == 3:  # let tick 1 raise and tick 2 run, then stop
+            closing.set()
+
+    def on_tick(n):
+        ticks.append(n)
+        if n == 1:
+            raise RuntimeError("boom")
+
+    asyncio.run(ui._run_ticker_until_closed(closing, on_tick, sleep_then_close))
+
+    assert ticks == [1, 2]
+
+
 def test_begin_close_is_idempotent():
     closing = threading.Event()
     lifecycle = {"close_started": False}
