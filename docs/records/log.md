@@ -22,3 +22,7 @@ Decided: docs/decisions/0004-ring-dialog-and-ticker-guard.md
 
 ## break-knob-cue — 2026-12-06
 Shipped: the break knob rests at the right end with the waning crescent turned 180° on the knob and in the header, and every cue keeps its device open 0.8 s past the file so a suspended or Bluetooth sink is heard; a cue that cannot play now logs its reason — `8bc9c41` on main, 180 tests green, the break-end chime confirmed on the merged build.
+
+## ultra-focus — 2026-12-09
+Shipped: the break screen is its own disposable process — full-desktop coverage, self-undecorated, keyboard held with Esc read from the grab, pointer free so End break clicks — plus `pomodoro_auto_break` (on) and `pomodoro_auto_focus` (off) in the Pomodoro card — `fc550fe` on main, 210 tests green, self-review pass · local — prod unproven.
+Decided: docs/decisions/0005-break-screen-process.md
