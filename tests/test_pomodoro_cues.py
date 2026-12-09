@@ -133,7 +133,7 @@ def test_the_break_runs_silently_after_the_cue(app):
 
 
 def test_break_end_plays_the_rising_cue(monkeypatch, tmp_path):
-    app = _build(monkeypatch, tmp_path)
+    app = _build(monkeypatch, tmp_path, pomodoro_auto_focus=True)
     monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
 
@@ -246,7 +246,7 @@ def test_pill_starts_the_cycle_when_the_clock_is_on(monkeypatch, tmp_path):
 
 
 def test_pill_walks_the_cycle_focus_break_focus(monkeypatch, tmp_path):
-    app = _build(monkeypatch, tmp_path)
+    app = _build(monkeypatch, tmp_path, pomodoro_auto_focus=True)
     monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
     track, caption = _pill(app)

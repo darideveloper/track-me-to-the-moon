@@ -9,6 +9,7 @@ def test_clock_view_table():
         ((True, pomodoro.FOCUS, True), ("focus", "right", brand.LAND_LABEL)),
         ((False, pomodoro.SHORT_BREAK, True), ("break", "right", "Tap to end break")),
         ((False, pomodoro.LONG_BREAK, True), ("break", "right", "Tap to end break")),
+        ((False, pomodoro.IDLE, True), ("idle", "left", brand.LAUNCH_LABEL)),
         ((True, pomodoro.IDLE, False), ("tracking", "right", brand.LAND_LABEL)),
         ((False, pomodoro.IDLE, False), ("idle", "left", brand.LAUNCH_LABEL)),
     ]
@@ -22,6 +23,14 @@ def test_break_status_is_not_recording():
 
     assert view["status"] == "On break"
     assert view["tone"] == "break"
+
+
+def test_a_pending_break_offers_the_one_tap_start():
+    view = ui.clock_view(False, pomodoro.IDLE, pomodoro.FOCUS_DONE, True)
+
+    assert view["kind"] == "break_next"
+    assert view["caption"] == "Tap for a break"
+    assert view["knob"] == "left"
 
 
 def test_an_idle_cycle_always_offers_the_next_focus():

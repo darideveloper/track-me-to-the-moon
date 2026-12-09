@@ -107,7 +107,8 @@ def _slider(page):
 
 DURATIONS = ("Focus (min)", "Short break (min)", "Long break (min)",
              "Long break every (focuses)")
-CUES = ("Sound at phase end", "Flash the timer")
+CUES = ("Sound at phase end", "Flash the timer", "Ultra focus — block the screen on breaks",
+        "Start breaks automatically", "Start the next focus automatically")
 
 
 def test_clock_off_hides_durations_and_greys_cues(monkeypatch, tmp_path):

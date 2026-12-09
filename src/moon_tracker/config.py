@@ -17,6 +17,8 @@ DEFAULTS = {
     "pomodoro_long_break_sec": 900,
     "pomodoro_long_break_every": 4,
     "pomodoro_clock": True,
+    "pomodoro_auto_break": True,
+    "pomodoro_auto_focus": False,
     "pomodoro_sound": True,
     "pomodoro_flash": True,
     "pomodoro_ultra_focus": False,

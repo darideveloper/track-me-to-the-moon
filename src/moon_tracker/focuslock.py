@@ -15,11 +15,33 @@ keeps the overlay without the lock. A dead process releases the grab by itself.
 from __future__ import annotations
 
 import os
+import signal
 import sys
+import time
 
-TITLE_BAR_H = 32  # measured on Xfwm4; the Windows frame differs and needs its own probe
+ESC_HOLD_SEC = 3.0  # how long Esc must be held to end a locked break
+ESC_REPEAT_GAP = 1.0  # a longer gap between key-downs means a new press, not a hold
 
 _lock_state: dict = {"display": None, "hook": None, "thread": None, "active": False}
+
+
+def esc_hold(state: dict, key: str | None, now: float) -> bool:
+    """Fold a key-down into `state`; True once Esc has been held `ESC_HOLD_SEC`.
+
+    Flet delivers key-down only (flet/controls/page.py:357), so a hold is a run of
+    repeats: a gap longer than `ESC_REPEAT_GAP` starts a new press, which is what
+    keeps a single tap from ending a break.
+    """
+    if not key or key.lower() not in ("escape", "esc"):
+        state.update({"start": None, "last": None})
+        return False
+    last = state.get("last")
+    if last is None or now - last > ESC_REPEAT_GAP:
+        state["start"] = now
+    state["last"] = now
+    start = state.get("start")
+    return start is not None and now - start >= ESC_HOLD_SEC
+
 
 
 def monitors() -> list[dict]:
@@ -78,13 +100,76 @@ def undecorate(window_id: int, on: bool) -> None:
         pass
 
 
-def frame_offsets(window_id: int) -> tuple[int, int]:
-    """How far the client sits inside its WM frame — `(left, top)` in pixels.
+def _descends_from(pid: int, root: int) -> bool:
+    """Whether `pid` is `root` or a descendant of it, walked through /proc."""
+    for _ in range(6):
+        if pid == root:
+            return True
+        try:
+            stat = open(f"/proc/{pid}/stat").read()
+            pid = int(stat.rsplit(") ", 1)[1].split()[1])
+        except Exception:
+            return False
+    return False
 
-    Flet positions the frame while pywinctl reports the client rect, so saving the
-    client rect and restoring it verbatim would drop the window by one titlebar on
-    every break. `_NET_FRAME_EXTENTS` is the WM's own answer: left, right, top, bottom.
+
+def _owned_windows(root_pid: int) -> list[tuple[int, int, bool]]:
+    """[(window_id, owning_pid, viewable)] for every window owned under `root_pid`."""
+    found: list[tuple[int, int, bool]] = []
+    try:
+        import Xlib.display
+        from Xlib import X
+
+        display = Xlib.display.Display()
+    except Exception:
+        return found
+    try:
+        atom = display.get_atom("_NET_WM_PID")
+        queue, seen = list(display.screen().root.query_tree().children), 0
+        while queue and seen < 400:
+            seen += 1
+            win = queue.pop(0)
+            try:
+                queue.extend(win.query_tree().children)
+            except Exception:
+                pass
+            try:
+                prop = win.get_full_property(atom, X.AnyPropertyType)
+                pid = int(prop.value[0]) if prop else None
+            except Exception:
+                pid = None
+            if pid is None or not _descends_from(pid, root_pid):
+                continue
+            try:
+                viewable = win.get_attributes().map_state == X.IsViewable
+            except Exception:
+                viewable = False
+            found.append((win.id, pid, viewable))
+    except Exception:
+        pass
+    finally:
+        try:
+            display.close()
+        except Exception:
+            pass
+    return found
+
+
+def _scan_own() -> int | None:
+    """Our own toplevel, once it is viewable.
+
+    A window that is not viewable yet answers GrabKeyboard with GrabNotViewable, and
+    the WM has not drawn it either: that is exactly how the first live runs lost the
+    lock while the screen was already covering.
     """
+    for win_id, _pid, viewable in _owned_windows(os.getpid()):
+        if viewable:
+            return win_id
+    return None
+
+
+def window_pid(window_id: int) -> int | None:
+    """The client process that owns one window, from `_NET_WM_PID`."""
     try:
         import Xlib.display
         from Xlib import X
@@ -92,15 +177,47 @@ def frame_offsets(window_id: int) -> tuple[int, int]:
         display = Xlib.display.Display()
         try:
             win = display.create_resource_object("window", window_id)
-            prop = win.get_full_property(display.get_atom("_NET_FRAME_EXTENTS"),
-                                         X.AnyPropertyType)
-            if prop and len(prop.value) >= 4:
-                return int(prop.value[0]), int(prop.value[2])
+            prop = win.get_full_property(display.get_atom("_NET_WM_PID"), X.AnyPropertyType)
+            return int(prop.value[0]) if prop else None
         finally:
             display.close()
     except Exception:
-        pass
-    return 0, TITLE_BAR_H
+        return None
+
+
+def kill_windows_of(root_pid: int) -> list[int]:
+    """SIGTERM the window clients spawned under `root_pid`; never pid 1, never us.
+
+    Flet's client runs in its own session, so killing the break-screen process leaves
+    the fullscreen window behind with nothing to close it. Its window is the only
+    handle on that process, which is why this reads the pid back from X.
+    """
+    killed = []
+    for pid in {pid for _wid, pid, _v in _owned_windows(root_pid)}:
+        if pid <= 1 or pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except Exception:
+            pass
+    return killed
+
+
+def own_window(timeout: float = 6.0) -> int | None:
+    """Our own window without trusting its title.
+
+    Flet applies the page title late, so a title lookup races the map and lost: the
+    first live runs found nothing and the screen stayed decorated and unlocked. The
+    window's `_NET_WM_PID`, seen through our client's ancestry, is a stable key.
+    """
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        found = _scan_own()
+        if found is not None:
+            return found
+        time.sleep(0.1)
+    return None
 
 
 def available() -> bool:
@@ -110,22 +227,22 @@ def available() -> bool:
     XWayland grab would only silence X clients while native apps kept working, so
     claiming a lock there would be a lie.
     """
-    if sys.platform == "win32":
-        return True
     if sys.platform.startswith("linux"):
         return bool(os.environ.get("DISPLAY")) and not os.environ.get("WAYLAND_DISPLAY")
-    return False
+    return False  # no verified grab outside X11; the screen then shows without a lock
 
 
-def lock(window_title: str) -> bool:
-    """Take the keyboard for `window_title`'s window; False when it cannot be had."""
+def lock(window_id: int | None) -> bool:
+    """Hold the keyboard and pointer on `window_id`; False when they cannot be had.
+
+    The id comes from `own_window()`, never a title: the title lands late and a lookup
+    by it lost the race on the first live runs.
+    """
     release()
-    if not available():
+    if window_id is None or not available():
         return False
     try:
-        if sys.platform == "win32":
-            return _lock_windows(window_title)
-        return _lock_x11(window_title)
+        return _lock_x11(window_id)
     except Exception:
         release()
         return False
@@ -139,6 +256,7 @@ def release() -> None:
         try:
             from Xlib import X
 
+            display.ungrab_pointer(X.CurrentTime)
             display.ungrab_keyboard(X.CurrentTime)
             display.sync()
         except Exception:
@@ -156,66 +274,78 @@ def release() -> None:
             pass
 
 
-def _lock_x11(window_title: str) -> bool:
-    """XGrabKeyboard on our own window: keys reach the break screen, nothing else."""
-    import pywinctl
+def _lock_x11(window_id: int) -> bool:
+    """Hold the keyboard, on our own window, with events delivered to *this* connection.
+
+    Two measured facts drive this shape:
+
+    - a core grab starves GTK's XI2 input path, so the Flutter screen receives neither
+      keys nor clicks while it holds: the escape hatch cannot live in the UI thread;
+    - `owner_events=False` routes every key to the grabbing connection, which is where
+      `watch_escape` reads it.
+
+    The pointer is deliberately **not** grabbed: a core pointer grab starved the same
+    path, and then the End break button could not be clicked at all. Covering the
+    screen is what stops clicks; the grab is only for the keyboard.
+    """
     import Xlib.display
     from Xlib import X
 
-    wins = pywinctl.getWindowsWithTitle(window_title)
-    if not wins:
-        return False
     display = Xlib.display.Display()
     try:
-        win = display.create_resource_object("window", wins[0].getHandle())
-        status = win.grab_keyboard(True, X.GrabModeAsync, X.GrabModeAsync, X.CurrentTime)
-        display.sync()
+        win = display.create_resource_object("window", window_id)
+        status = 1
+        for _ in range(20):  # the WM may still be mapping it: retry for ~2 s
+            status = win.grab_keyboard(False, X.GrabModeAsync, X.GrabModeAsync, X.CurrentTime)
+            display.sync()
+            if status == 0:
+                break
+            time.sleep(0.1)
+        if status != 0:  # X.GrabSuccess
+            display.close()
+            return False
     except Exception:
-        display.close()
-        return False
-    if status != 0:  # X.GrabSuccess
         display.close()
         return False
     _lock_state.update({"display": display, "active": True})
     return True
 
 
-def _lock_windows(window_title: str) -> bool:  # pragma: no cover - needs win32
-    """WH_KEYBOARD_LL that swallows a key only while our window is not foreground.
+def grab_display():
+    """The connection holding the keyboard grab, for `watch_escape`."""
+    return _lock_state.get("display")
 
-    ponytail: unverified on this host (X11). The guard is what makes it safe: the
-    break screen keeps receiving its own keys, so End break and Esc keep working.
+
+def watch_escape(display, on_hold, keycode: int | None = None) -> None:
+    """Call `on_hold` once Esc has been held `ESC_HOLD_SEC`, from the grab's stream.
+
+    Runs on its own thread because the grabbing connection is the only place those
+    key events arrive while the grab is active.
     """
-    import ctypes
     import threading
-    from ctypes import wintypes
 
-    user32 = ctypes.windll.user32
-    hwnd = user32.FindWindowW(None, window_title)
-    if not hwnd:
-        return False
+    from Xlib import X, XK
 
-    hookproc = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int, wintypes.WPARAM,
-                                  wintypes.LPARAM)
+    if display is None:
+        return
+    code = keycode if keycode is not None else display.keysym_to_keycode(
+        XK.string_to_keysym("Escape"))
+    state: dict = {}
 
-    def proc(code, wparam, lparam):
-        if code == 0 and user32.GetForegroundWindow() != hwnd:
-            return 1  # swallow
-        return user32.CallNextHookEx(None, code, wparam, lparam)
+    def loop() -> None:
+        while True:
+            try:
+                fired = False
+                while display.pending_events():
+                    event = display.next_event()
+                    if event.type == X.KeyPress and getattr(event, "detail", None) == code:
+                        fired = esc_hold(state, "Escape", time.monotonic())
+                if fired:
+                    on_hold()
+                    return
+                time.sleep(0.02)
+            except Exception:
+                return
 
-    callback = hookproc(proc)
-    hook = user32.SetWindowsHookExW(13, callback, None, 0)  # WH_KEYBOARD_LL
-    if not hook:
-        return False
-    _lock_state.update({"hook": hook, "callback": callback, "active": True})
+    threading.Thread(target=loop, daemon=True, name="moon-esc").start()
 
-    def pump() -> None:
-        msg = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-
-    thread = threading.Thread(target=pump, daemon=True, name="moon-keylock")
-    thread.start()
-    _lock_state["thread"] = thread
-    return True

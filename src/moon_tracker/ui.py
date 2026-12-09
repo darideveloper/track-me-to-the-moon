@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import subprocess
 import webbrowser
 from datetime import datetime, timezone
 
@@ -19,6 +20,9 @@ from . import version as _version
 from .app import _now, start_background_threads
 
 log = logging.getLogger("moon_tracker.ui")
+
+# One seam for the break screen process: tests stand in here, nothing else does.
+_popen = subprocess.Popen
 
 
 def version_footer_text() -> str:
@@ -158,7 +162,8 @@ async def pulse_pomodoro(page, line, label, moon, restore, sleep_fn=asyncio.slee
         restore()
 
 
-def clock_view(running: bool, phase: str, clock_on: bool = True) -> dict:
+def clock_view(running: bool, phase: str, last_event: str | None = None,
+               clock_on: bool = True) -> dict:
     """What the pill and the countdown line show for the current cycle state.
 
     One table for both handles, so a Land can never leave the line or the music
@@ -170,6 +175,10 @@ def clock_view(running: bool, phase: str, clock_on: bool = True) -> dict:
     if phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
         return {"kind": "break", "knob": "right", "caption": "Tap to end break",
                 "tooltip": "Click to end the break", "status": "On break", "tone": "break"}
+    if clock_on and last_event == pomodoro.FOCUS_DONE:
+        # auto-break off: the finished focus parks here until one tap starts the break
+        return {"kind": "break_next", "knob": "left", "caption": "Tap for a break",
+                "tooltip": "Click to start the break", "status": "Stopped", "tone": "idle"}
     if running:
         return {"kind": "tracking", "knob": "right", "caption": brand.LAND_LABEL,
                 "tooltip": brand.LAND_TOOLTIP, "status": "Recording", "tone": "focus"}
@@ -177,42 +186,22 @@ def clock_view(running: bool, phase: str, clock_on: bool = True) -> dict:
             "tooltip": brand.LAUNCH_TOOLTIP, "status": "Stopped", "tone": "idle"}
 
 
-ESC_HOLD_SEC = 3.0  # how long Esc must be held to end a locked break
-ESC_REPEAT_GAP = 1.0  # a longer gap between key-downs means a new press, not a hold
-
-
-def esc_hold(state: dict, key: str | None, now: float) -> bool:
-    """Fold a key-down into `state`; True once Esc has been held `ESC_HOLD_SEC`.
-
-    Flet delivers key-down only (flet/controls/page.py:357), so a hold is a run of
-    repeats: a gap longer than `ESC_REPEAT_GAP` starts a new press, which is what
-    keeps a single tap from ending a break.
-    """
-    if not key or key.lower() not in ("escape", "esc"):
-        state.update({"start": None, "last": None})
-        return False
-    last = state.get("last")
-    if last is None or now - last > ESC_REPEAT_GAP:
-        state["start"] = now
-    state["last"] = now
-    start = state.get("start")
-    return start is not None and now - start >= ESC_HOLD_SEC
-
-
-def phase_end_plan(event: str | None, ultra_focus: bool, clock_on: bool) -> dict:
+def phase_end_plan(event: str | None, ultra_focus: bool, clock_on: bool,
+                   auto_break: bool = True, auto_focus: bool = False) -> dict:
     """What a phase end does by itself: the next phase, and whether it takes the screen.
 
-    Auto-advance is the cycle's contract now — a finished focus enters its break and
-    a finished break starts the next focus. Only the overlay is optional, and a clock
-    that is off advances nothing.
+    Both advances are settings now (`pomodoro_auto_break`, `pomodoro_auto_focus`); a
+    phase that does not advance simply parks, waiting for a tap. The overlay follows
+    the break, so it can only appear when the break itself starts by itself or by a tap.
     """
     idle = {"start_break": False, "start_focus": False, "overlay": False}
     if not clock_on or event is None:
         return idle
     if event == pomodoro.FOCUS_DONE:
-        return {"start_break": True, "start_focus": False, "overlay": bool(ultra_focus)}
+        return {"start_break": bool(auto_break), "start_focus": False,
+                "overlay": bool(auto_break and ultra_focus)}
     if event == pomodoro.BREAK_DONE:
-        return {"start_break": False, "start_focus": True, "overlay": False}
+        return {"start_break": False, "start_focus": bool(auto_focus), "overlay": False}
     return idle
 
 
@@ -480,7 +469,7 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     def refresh_clock() -> None:
         """Single render for the cycle: header, pill, line and music."""
-        view = clock_view(state["running"], pom.phase, clock_on())
+        view = clock_view(state["running"], pom.phase, pom.last_event, clock_on())
         kind = view["kind"]
         header_moon.value = brand.header_moon(state["running"])
         knob_label.value = brand.header_moon(state["running"])
@@ -503,11 +492,13 @@ def main(page: ft.Page, data_dir=None) -> None:
         elif kind == "break":
             pom_label.value = f"Break {format_mmss(pom.remaining())}"
             pom_label.color = brand.ACCENT_SKY
+        elif kind == "break_next":
+            pom_label.value = f"▸ Break {format_mmss(pom.next_break_sec())}"
+            pom_label.color = brand.DARK_MUTED
         else:
             pom_label.value = f"▸ Focus {format_mmss(pom.focus_sec)}"
             pom_label.color = brand.DARK_MUTED
         audio.level(music_level())
-        refresh_break()
         refresh_lock()
         try:
             page.update()
@@ -550,6 +541,10 @@ def main(page: ft.Page, data_dir=None) -> None:
     flash_sw = ft.Switch(label="Flash the timer", value=bool(cfg.get("pomodoro_flash", True)))
     ultra_sw = ft.Switch(label="Ultra focus — block the screen on breaks",
                          value=bool(cfg.get("pomodoro_ultra_focus", False)))
+    auto_break_sw = ft.Switch(label="Start breaks automatically",
+                              value=bool(cfg.get("pomodoro_auto_break", True)))
+    auto_focus_sw = ft.Switch(label="Start the next focus automatically",
+                              value=bool(cfg.get("pomodoro_auto_focus", False)))
     music_sw = ft.Switch(label="Background music", value=bool(cfg.get("music_enabled", False)))
     music_slider = ft.Slider(min=0, max=100, divisions=20, label="{value}%",
                              value=round(float(cfg.get("music_volume", 0.25)) * 100))
@@ -559,7 +554,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     off_note = ft.Text("Clock off — durations and cues are inactive",
                        size=brand.fs(11), color=brand.DARK_MUTED, visible=False)
     durations_box = (focus_field, short_field, long_field, every_field)
-    cues_box = (sound_sw, flash_sw, ultra_sw)
+    cues_box = (sound_sw, flash_sw, ultra_sw, auto_break_sw, auto_focus_sw)
     token_change_btn = ft.OutlinedButton("Change")
     save_btn = ft.FilledButton("Save")
     back_btn = ft.TextButton("‹ Back")
@@ -585,6 +580,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                 _snack(page, "Not saved (config write failed).")
                 return
         ultra_sw.value = ultra_focus()
+        auto_break_sw.value = auto_break()
+        auto_focus_sw.value = auto_focus()
         refresh_lock()
         try:
             page.update()
@@ -632,6 +629,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         sound_sw.value = bool(cfg.get("pomodoro_sound", True))
         flash_sw.value = bool(cfg.get("pomodoro_flash", True))
         ultra_sw.value = ultra_focus()
+        auto_break_sw.value = auto_break()
+        auto_focus_sw.value = auto_focus()
         music_sw.value = bool(cfg.get("music_enabled", False))
         music_slider.value = round(float(cfg.get("music_volume", 0.25)) * 100)
         music_field.value = str(cfg.get("music_dir") or "")
@@ -651,7 +650,7 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     def show(view) -> None:
         """Exactly one view visible, so a new screen can never leave two open."""
-        for v in (home_view, settings_view, debug_view, team_view, break_view):
+        for v in (home_view, settings_view, debug_view, team_view):
             v.visible = v is view
         page.update()
 
@@ -875,6 +874,8 @@ def main(page: ft.Page, data_dir=None) -> None:
             "pomodoro_sound": bool(sound_sw.value),
             "pomodoro_flash": bool(flash_sw.value),
             "pomodoro_ultra_focus": bool(ultra_sw.value),
+            "pomodoro_auto_break": bool(auto_break_sw.value),
+            "pomodoro_auto_focus": bool(auto_focus_sw.value),
             "music_enabled": bool(music_sw.value),
             "music_volume": round(float(music_slider.value or 0) / 100, 2),
             "music_dir": (music_field.value or "").strip(),
@@ -894,7 +895,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         pomodoro_line.visible = clock_on()
         if not clock_on() and pom.phase != pomodoro.IDLE:
             pom.stop()  # a hidden line may not leave a phase counting
-            exit_overlay()  # nor a locked screen behind a clock that is off
+            stop_break_overlay()  # nor a locked screen behind a clock that is off
         new_metrics = layout_metrics(clock_on())
         if new_metrics != metrics:
             metrics = new_metrics
@@ -1152,11 +1153,17 @@ def main(page: ft.Page, data_dir=None) -> None:
         if not clock_on():
             return  # the line is hidden; no cycle exists
         if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
-            on_end_break()  # one meaning for "end break": work resumes
+            end_break_now()  # one meaning for "end break": work resumes
             return
         if pom.phase == pomodoro.FOCUS:
             on_stop()  # a manual Land aborts the focus; no break is owed
             pom.stop()
+        elif pom.last_event == pomodoro.FOCUS_DONE:
+            if state["running"]:
+                on_stop()
+            pom.start_break()
+            if ultra_focus():
+                spawn_break_overlay()
         else:
             on_start()
             if state["running"]:  # the settings gate may have refused the start
@@ -1165,125 +1172,88 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     pomodoro_line.on_click = on_pomodoro_click
 
-    # --- Ultra focus: a break owns every screen until it ends ---
-    break_state = {"open": False, "geom": {}, "padding": None}
+    # --- Ultra focus: a disposable process owns the screens through a break ---
+    overlay_state: dict = {"proc": None}
 
     def ultra_focus() -> bool:
         """Whether a break takes the screen (config, live-updatable)."""
         return bool(cfg.get("pomodoro_ultra_focus", False))
 
-    break_moon = ft.Text(brand.MOON_STOPPED, size=brand.fs(56), color=brand.MOON_WHITE)
-    break_phase = ft.Text("Break", size=brand.fs(24), color=brand.DARK_MUTED)
-    break_clock = ft.Text("05:00", size=brand.fs(200), color=brand.ACCENT_SKY,
-                          font_family="monospace")
-    break_total = ft.Text("", size=brand.fs(20), color=brand.MOON_WHITE)
-    break_next = ft.Text("", size=brand.fs(14), color=brand.DARK_MUTED)
-    break_end_btn = ft.FilledButton("End break")
-    break_view = ft.Column([], visible=False)
+    def auto_break() -> bool:
+        """Whether a finished focus enters its break without a tap."""
+        return bool(cfg.get("pomodoro_auto_break", True))
 
-    def _break_layout(geom: dict) -> ft.Row:
-        """Row, not Stack: absolute left/top inside a Stack did not apply in the probe."""
-        body = ft.Container(
-            expand=True, alignment=ft.Alignment.CENTER, bgcolor=brand.NIGHT_SKY,
-            content=ft.Column(
-                [break_moon, break_phase, break_clock, break_total, break_next,
-                 ft.Container(height=brand.px(24)), break_end_btn],
-                spacing=brand.px(10), tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-        )
-        spacer = max(0, int(geom.get("primary_left") or 0))
-        return ft.Row([ft.Container(width=spacer, bgcolor=brand.NIGHT_SKY), body],
-                      spacing=0, expand=True)
+    def auto_focus() -> bool:
+        """Whether a finished break starts the next focus without a tap."""
+        return bool(cfg.get("pomodoro_auto_focus", False))
 
-    def _window() -> tuple[int | None, dict]:
-        """(handle, frame rect) for our own window; frame = what Flet positions."""
-        try:
-            import pywinctl
-
-            wins = pywinctl.getWindowsWithTitle(page.title)
-            if wins:
-                w = wins[0]
-                handle = w.getHandle()
-                dx, dy = focuslock.frame_offsets(handle)
-                return handle, {"left": w.left - dx, "top": w.top - dy,
-                                "width": w.width, "height": w.height}
-        except Exception:
-            pass
-        return None, {}
-
-    def enter_overlay() -> None:
-        """One top-most window over every monitor, content on the primary."""
-        if break_state["open"]:
-            return
-        geom = focuslock.overlay_geometry()
-        if geom is None:
-            return  # no screen info: the snack and the chime are the whole cue
-        break_state["open"] = True
-        handle, saved = _window()
-        break_state["geom"] = saved
-        break_state["padding"] = page.padding
-        esc_state.clear()
-        refresh_break()
-        break_view.controls = [_break_layout(geom)]
-        page.padding = 0
-        if handle is not None:
-            focuslock.undecorate(handle, True)  # no 32 px titlebar to shave off
-        if page.window is not None:
-            page.window.always_on_top = True
-            page.window.resizable = False
-            page.window.width = geom["width"]
-            page.window.height = geom["height"]
-        show(break_view)  # first message: the size and the view
-        if page.window is not None:
-            page.window.left = geom["left"]
-            page.window.top = geom["top"]
-            _paint(page)  # second message: the position, never batched with the size
-        focuslock.lock(page.title)  # keys land on the break screen, nowhere else
-        _paint(page)
-
-    def exit_overlay() -> None:
-        if not break_state["open"]:
-            return
-        break_state["open"] = False
-        focuslock.release()  # first: never leave the keyboard grabbed
-        geom = break_state["geom"] or {}
-        break_state["geom"] = {}
-        handle = _window()[0]
-        if break_state["padding"] is not None:
-            page.padding = break_state["padding"]
-            break_state["padding"] = None
-        if page.window is not None:
-            page.window.always_on_top = False
-            page.window.resizable = True
-            _paint(page)  # flags alone: batched with a size they reset it to 1280x720
-            for key in ("width", "height"):
-                if geom.get(key) is not None:
-                    setattr(page.window, key, geom[key])
-            _paint(page)  # size alone, still undecorated
-        if handle is not None:
-            focuslock.undecorate(handle, False)  # before placing: decor extents are back
-        if not closing.is_set():
-            show(home_view)
-        if page.window is not None:
-            for key in ("left", "top"):
-                if geom.get(key) is not None:
-                    setattr(page.window, key, geom[key])
-            _paint(page)  # position last, with the frame extents in place again
-
-    def refresh_break() -> None:
-        """The locked screen's numbers; only while a break owns the monitors."""
-        if not break_state["open"]:
-            return
-        long_break = pom.phase == pomodoro.LONG_BREAK
-        break_phase.value = "Long break" if long_break else "Short break"
-        break_clock.value = format_mmss(pom.remaining())
+    def overlay_argv(until: float) -> list[str]:
+        """The child's whole input: it never touches the database or the settings."""
         try:
             today = format_hms(store.worked_seconds_today(con))
         except Exception:
             today = format_hms(0)
-        break_total.value = f"today {today}"
-        break_next.value = (f"Next: focus {format_mmss(pom.focus_sec)} · "
-                            f"focus {pom.completed_focus + 1} of {pom.long_break_every}")
+        return [sys.executable, "-m", "moon_tracker.breakwin",
+                "--until", f"{until:.3f}",
+                "--phase", pom.phase,
+                "--focus-sec", str(pom.focus_sec),
+                "--index", str(pom.completed_focus + 1),
+                "--every", str(pom.long_break_every),
+                "--today", today]
+
+    def spawn_break_overlay() -> None:
+        """Start the screen as its own process, so this window is never touched."""
+        if overlay_state["proc"] is not None:
+            return
+        until = time.time() + pom.remaining()
+        print(f"break screen: spawning for {until - time.time():.1f}s", file=sys.stderr, flush=True)
+        try:
+            overlay_state["born"] = time.time()
+            overlay_state["proc"] = _popen(
+                overlay_argv(until),
+                stdin=subprocess.PIPE,  # held open: EOF tells the child we are gone
+                stdout=subprocess.DEVNULL, stderr=None,  # its errors land in our log
+                start_new_session=True,  # one group to kill: the child and its client
+            )
+        except Exception:
+            log.exception("break screen could not start")
+
+    def _kill_overlay(proc) -> None:
+        """Close the pipe the child watches, then take its whole group down.
+
+        The Flet client is a child of that process and outlives a bare terminate():
+        it would leave the fullscreen window behind with nothing to close it.
+        """
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+        except Exception:
+            pass
+        # The Flet client lives in its own session, so it survives a killpg of the
+        # child. Its window is the only handle on that process.
+        focuslock.kill_windows_of(proc.pid)
+        if proc.poll() is not None:
+            return
+        try:
+            import signal
+
+            if os.getpgid(proc.pid) == proc.pid:  # ours, and its own group leader
+                os.killpg(proc.pid, signal.SIGTERM)
+            else:
+                proc.terminate()
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def stop_break_overlay() -> None:
+        """End the screen now, however it went."""
+        proc = overlay_state["proc"]
+        overlay_state["proc"] = None
+        _kill_overlay(proc)
 
     def start_focus_now() -> None:
         """The cycle's own next step; the Launch gate still decides tracking."""
@@ -1291,27 +1261,29 @@ def main(page: ft.Page, data_dir=None) -> None:
         if state["running"]:
             pom.start_focus()
 
-    def on_end_break(_=None) -> None:
+    def end_break_now() -> None:
+        """The break is over early: End break, Esc, a tap on the line, or a lost child."""
         if pom.phase not in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
             return
-        exit_overlay()
-        start_focus_now()
+        stop_break_overlay()
+        if auto_focus():
+            start_focus_now()
+        else:
+            pom.stop()  # the next focus waits for a Launch
         refresh_clock()
 
-    esc_state: dict = {}
-
-    def on_key(event) -> None:
-        """Esc held for three seconds ends the break: the safety valve, not the way out."""
-        if not break_state["open"]:
+    def poll_break_overlay() -> None:
+        """A screen that has exited means its break is over, whichever way it went."""
+        proc = overlay_state["proc"]
+        if proc is None or proc.poll() is None:
             return
-        if esc_hold(esc_state, getattr(event, "key", None), time.monotonic()):
-            on_end_break()
-
-    break_end_btn.on_click = on_end_break
-    page.on_keyboard_event = on_key
-    break_view.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
-    break_view.expand = True
-    break_view.spacing = 0
+        overlay_state["proc"] = None
+        print(f"break screen: exited ({proc.returncode}) after "
+              f"{time.time() - overlay_state.get('born', time.time()):.1f}s",
+              file=sys.stderr, flush=True)
+        _kill_overlay(proc)  # a dead child still holds the pipe we opened
+        if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+            end_break_now()
 
     home_view = ft.Column([], visible=True)
     settings_view = ft.Column([], visible=False)
@@ -1374,6 +1346,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         state["running"] = True
         if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
             pom.stop()  # working through a break ends the cycle: tracking wins
+            stop_break_overlay()
         set_ui(True)
         refresh_history()
 
@@ -1433,14 +1406,15 @@ def main(page: ft.Page, data_dir=None) -> None:
                 audio.play(sound.CUE_BREAK)
         if event:
             flash_phase_end()
-            advance = phase_end_plan(event, ultra_focus(), clock_on())
+            advance = phase_end_plan(event, ultra_focus(), clock_on(),
+                                     auto_break(), auto_focus())
             if advance["start_break"]:
                 pom.start_break()
                 if advance["overlay"]:
-                    enter_overlay()
+                    spawn_break_overlay()
             elif advance["start_focus"]:
-                exit_overlay()  # before on_start: a refused start opens the settings view
                 start_focus_now()
+        poll_break_overlay()
         if event or pom.phase != pomodoro.IDLE:
             refresh_clock()
         if tick % 5 == 0:
@@ -1464,7 +1438,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         nonlocal ticker_task
         if not _begin_close(closing, close_lock, lifecycle):
             return
-        exit_overlay()  # never leave a top-most window behind a closing app
+        stop_break_overlay()  # never leave a screen behind a closing app
         if ticker_task is not None:
             try:
                 ticker_task.cancel()
@@ -1548,6 +1522,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                                clock_sw,
                                focus_field, short_field, long_field, every_field,
                                sound_sw, flash_sw, ultra_sw,
+                               auto_break_sw, auto_focus_sw,
                                pomodoro_hint,
                                off_note,
                                ft.Divider(),
@@ -1602,7 +1577,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     team_view.expand = True
     team_btn.on_click = show_team
     team_back_btn.on_click = show_home
-    page.add(home_view, settings_view, debug_view, team_view, break_view)
+    page.add(home_view, settings_view, debug_view, team_view)
 
     def apply_layout(h: float) -> None:
         """Show/hide optional blocks so the counter+switch core always fits.
