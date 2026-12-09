@@ -121,13 +121,12 @@ def test_breaks_are_silent(monkeypatch, tmp_path):
 
     app["pill"].on_click(None)
     clock.now += pom.focus_sec
-    tick(1)  # the focus lands, a break is pending
+    tick(1)  # the focus lands and the break starts by itself
 
     assert app["audio"].levels[-1] == 0.0
 
-    app["pill"].on_click(None)  # start the break: still nothing recorded
     clock.now += 1
-    tick(2)
+    tick(2)  # mid-break: nothing is recorded, so the bed stays down
     assert app["audio"].levels[-1] == 0.0
 
 

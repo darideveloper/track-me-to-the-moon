@@ -12,6 +12,7 @@ dependencies = [
   "psutil",
   "pystray",
   "pynput",
+  "python-xlib>=0.17; sys_platform == 'linux'",
   "requests",
 ]
 

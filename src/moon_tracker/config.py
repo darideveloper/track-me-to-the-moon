@@ -19,6 +19,7 @@ DEFAULTS = {
     "pomodoro_clock": True,
     "pomodoro_sound": True,
     "pomodoro_flash": True,
+    "pomodoro_ultra_focus": False,
     "music_enabled": False,
     "music_volume": 0.25,
     "music_dir": "",

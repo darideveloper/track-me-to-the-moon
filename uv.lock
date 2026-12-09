@@ -739,6 +739,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pynput" },
     { name = "pystray" },
+    { name = "python-xlib", marker = "sys_platform == 'linux'" },
     { name = "pywinctl" },
     { name = "requests" },
 ]
@@ -762,6 +763,7 @@ requires-dist = [
     { name = "pynput" },
     { name = "pystray" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
+    { name = "python-xlib", marker = "sys_platform == 'linux'", specifier = ">=0.17" },
     { name = "pywinctl" },
     { name = "requests" },
 ]

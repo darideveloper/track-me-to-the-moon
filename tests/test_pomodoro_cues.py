@@ -114,10 +114,10 @@ def test_focus_end_plays_the_falling_cue_once(app):
     tick(1)
 
     assert app["audio"].cues == ["focus_done"]
-    assert pom.phase == pomodoro.IDLE
+    assert pom.phase == pomodoro.SHORT_BREAK  # the break is entered, not offered
 
 
-def test_phase_stays_idle_and_silent_after_the_cue(app):
+def test_the_break_runs_silently_after_the_cue(app):
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
 
     pom.start_focus()
@@ -127,12 +127,14 @@ def test_phase_stays_idle_and_silent_after_the_cue(app):
         clock.now += 1
         tick(n)
 
-    assert app["audio"].cues == ["focus_done"]  # no repeat, no auto break
-    assert pom.phase == pomodoro.IDLE
+    assert app["audio"].cues == ["focus_done"]  # one cue, never a repeat
+    assert pom.phase == pomodoro.SHORT_BREAK
     assert pom.completed_focus == 1
 
 
-def test_break_end_plays_the_rising_cue(app):
+def test_break_end_plays_the_rising_cue(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
 
     pom.start_focus()
@@ -143,7 +145,7 @@ def test_break_end_plays_the_rising_cue(app):
     tick(2)
 
     assert app["audio"].cues == ["focus_done", "break_done"]
-    assert pom.phase == pomodoro.IDLE
+    assert pom.phase == pomodoro.FOCUS  # the cycle rolls into the next focus
 
 
 def test_manual_stop_is_silent(app):
@@ -243,7 +245,7 @@ def test_pill_starts_the_cycle_when_the_clock_is_on(monkeypatch, tmp_path):
     assert _knob(app).left == ui.track_geometry()["knob_right"]
 
 
-def test_pill_walks_the_cycle_focus_break_idle(monkeypatch, tmp_path):
+def test_pill_walks_the_cycle_focus_break_focus(monkeypatch, tmp_path):
     app = _build(monkeypatch, tmp_path)
     monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
@@ -251,18 +253,14 @@ def test_pill_walks_the_cycle_focus_break_idle(monkeypatch, tmp_path):
 
     track.on_click(None)                  # focus
     clock.now += pom.focus_sec
-    tick(1)                               # focus expires, break pending
-    assert pom.phase == pomodoro.IDLE
-    assert caption.value == "Tap for a break"
-
-    track.on_click(None)                  # break
-    assert pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)
+    tick(1)                               # focus expires: the break starts by itself
+    assert pom.phase == pomodoro.SHORT_BREAK
     assert caption.value == "Tap to end break"
     assert _knob(app).left == ui.track_geometry()["knob_right"]
 
-    track.on_click(None)                  # end the break
-    assert pom.phase == pomodoro.IDLE
-    assert caption.value == "Tap to Launch"
+    track.on_click(None)                  # end the break: the next focus starts
+    assert pom.phase == pomodoro.FOCUS
+    assert caption.value == "Tap to Land"
 
 
 def test_a_break_turns_both_moons_half_a_turn(monkeypatch, tmp_path):
@@ -274,12 +272,11 @@ def test_a_break_turns_both_moons_half_a_turn(monkeypatch, tmp_path):
     track.on_click(None)                  # focus
     assert _knob(app).content.rotate is None
     clock.now += pom.focus_sec
-    tick(1)                               # focus expires
-    track.on_click(None)                  # break
+    tick(1)                               # focus expires: the break is already running
 
     assert _knob(app).content.rotate.angle == pytest.approx(math.pi)
     assert _header_moon(app).rotate.angle == pytest.approx(math.pi)
 
-    track.on_click(None)                  # end the break
+    track.on_click(None)                  # end the break: the next focus starts
     assert _knob(app).content.rotate is None
     assert _header_moon(app).rotate is None

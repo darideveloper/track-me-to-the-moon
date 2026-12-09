@@ -146,3 +146,45 @@ def test_clock_off_ignores_hidden_durations_on_save(monkeypatch, tmp_path):
     assert saved["pomodoro_clock"] is False
     assert saved["pomodoro_focus_sec"] == config.DEFAULTS["pomodoro_focus_sec"]
     assert saved["pomodoro_long_break_every"] == config.DEFAULTS["pomodoro_long_break_every"]
+
+
+ULTRA = "Ultra focus — block the screen on breaks"
+LOCK_TOOLTIP = "Ultra focus: block the screen on breaks"
+
+
+def _lock(page):
+    """The header lock on the home view: the quick toggle for Ultra focus."""
+    for control in _walk(page.added[0]):
+        if getattr(control, "tooltip", None) == LOCK_TOOLTIP:
+            return control
+    raise AssertionError("no ultra focus lock on home")
+
+
+def test_ultra_focus_greys_out_with_the_clock(monkeypatch, tmp_path):
+    page, _ = _build(monkeypatch, tmp_path, clock=False)
+    assert _by_label(page, ULTRA).disabled is True
+
+    switch = _by_label(page, "Pomodoro clock")
+    switch.value = True
+    switch.on_change(None)
+
+    assert _by_label(page, ULTRA).disabled is False
+
+
+def test_the_home_lock_is_hidden_while_the_clock_is_off(monkeypatch, tmp_path):
+    page, _ = _build(monkeypatch, tmp_path, clock=False)
+
+    assert _lock(page).visible is False
+
+
+def test_the_home_lock_shows_with_the_clock_and_writes_at_once(monkeypatch, tmp_path):
+    page, _ = _build(monkeypatch, tmp_path, clock=True)
+    lock = _lock(page)
+
+    assert lock.visible is True
+    assert config.load()["pomodoro_ultra_focus"] is False
+
+    lock.on_click(None)
+
+    assert config.load()["pomodoro_ultra_focus"] is True
+    assert _by_label(page, ULTRA).value is True
