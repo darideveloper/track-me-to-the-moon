@@ -233,10 +233,11 @@ def available() -> bool:
 
 
 def lock(window_id: int | None) -> bool:
-    """Hold the keyboard and pointer on `window_id`; False when they cannot be had.
+    """Hold the keyboard on `window_id`; False when it cannot be had.
 
-    The id comes from `own_window()`, never a title: the title lands late and a lookup
-    by it lost the race on the first live runs.
+    The pointer is left free on purpose (`_lock_x11` explains why): a core pointer
+    grab starves the screen's own End break button. The id comes from `own_window()`,
+    never a title: the title lands late and a lookup by it lost the race.
     """
     release()
     if window_id is None or not available():
