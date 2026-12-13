@@ -94,20 +94,51 @@ def test_the_overlay_is_optional_and_a_clock_off_stops_the_cycle():
     assert ui.phase_end_plan(None, True, True) == off
 
 
-def test_overlay_geometry_spans_every_monitor_and_keeps_the_primary_slice():
+def test_overlay_geometry_lists_every_monitor_with_the_primary_flagged():
     geom = focuslock.overlay_geometry(MONITORS)
 
     assert (geom["left"], geom["top"], geom["width"], geom["height"]) == (0, 0, 5280, 1620)
-    assert (geom["primary_left"], geom["primary_width"]) == (2400, 2880)
+    assert geom["monitors"] == [
+        {"left": 2400, "top": 0, "width": 2880, "height": 1620, "primary": True},
+        {"left": 0, "top": 137, "width": 2400, "height": 1350, "primary": False},
+    ]
+    assert geom["clock_index"] == 0
 
 
-def test_overlay_geometry_survives_a_screen_without_a_primary_flag():
+def test_overlay_geometry_picks_the_largest_when_no_screen_is_flagged():
+    # macOS mss never sets is_primary: the biggest monitor carries the clock.
+    geom = focuslock.overlay_geometry([
+        {"left": 0, "top": 0, "width": 4480, "height": 1440},
+        {"left": 0, "top": 0, "width": 1920, "height": 1080},
+        {"left": 1920, "top": 0, "width": 2560, "height": 1440},
+    ])
+
+    assert geom["clock_index"] == 1
+    assert geom["monitors"][1]["primary"] is True
+    assert geom["monitors"][0]["primary"] is False
+
+
+def test_overlay_geometry_keeps_negative_origins_and_middle_primaries():
+    geom = focuslock.overlay_geometry([
+        {"left": -1920, "top": 0, "width": 6400, "height": 1440},
+        {"left": -1920, "top": 100, "width": 1920, "height": 1080},
+        {"left": 0, "top": 0, "width": 2560, "height": 1440, "is_primary": True},
+        {"left": 2560, "top": 0, "width": 1920, "height": 1080},
+    ])
+
+    assert geom["clock_index"] == 1
+    assert geom["monitors"][0]["left"] == -1920
+    assert (geom["monitors"][1]["left"], geom["monitors"][1]["top"]) == (0, 0)
+
+
+def test_overlay_geometry_survives_a_single_unseparated_screen():
     geom = focuslock.overlay_geometry(
         [{"left": 0, "top": 0, "width": 1920, "height": 1080}])
 
     assert geom["width"] == 1920
-    assert geom["primary_left"] == 0
-    assert geom["primary_width"] == 1920
+    assert geom["monitors"] == [
+        {"left": 0, "top": 0, "width": 1920, "height": 1080, "primary": True}]
+    assert geom["clock_index"] == 0
 
 
 def test_overlay_geometry_without_screens_is_none():
@@ -124,6 +155,60 @@ def test_breakwin_counts_down_from_an_absolute_end():
     assert breakwin.countdown(1000.0, 999.2) == "00:01"  # rounded up, never 00:00 early
     assert breakwin.countdown(1000.0, 1000.0) == "00:00"
     assert breakwin.countdown(1000.0, 1200.0) == "00:00"  # never negative
+
+
+def test_breakwin_takes_one_rect_and_a_primary_flag():
+    from moon_tracker import breakwin
+
+    args = breakwin._parser().parse_args([
+        "--until", "1000.0", "--left", "-1920", "--top", "0",
+        "--width", "1920", "--height", "1080", "--primary",
+    ])
+    assert (args.left, args.top, args.width, args.height) == (-1920, 0, 1920, 1080)
+    assert args.primary is True
+
+    plain = breakwin._parser().parse_args(["--until", "1000.0"])
+    assert plain.primary is False
+
+
+def test_breakwin_hides_the_titlebar_only_off_linux():
+    from types import SimpleNamespace
+
+    from moon_tracker import breakwin
+
+    for platform in ("win32", "darwin"):
+        window = SimpleNamespace(title_bar_hidden=False)
+        breakwin.apply_chrome(SimpleNamespace(window=window), platform)
+        assert window.title_bar_hidden is True, platform
+
+    window = SimpleNamespace(title_bar_hidden=False)
+    breakwin.apply_chrome(SimpleNamespace(window=window), "linux")
+    assert window.title_bar_hidden is False  # GTK ignores it; the X11 hint owns Linux
+
+    breakwin.apply_chrome(SimpleNamespace(window=None), "win32")  # never raises
+
+
+def test_breakwin_cleanup_kills_a_spawned_client():
+    # The EOF/orphan path exits from a thread: it must take the client with it,
+    # or the fullscreen window outlives the break screen that owned it.
+    import os
+    import subprocess
+    import time
+
+    from moon_tracker import breakwin
+
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        breakwin._cleanup_client()
+        for _ in range(50):
+            if child.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert child.poll() is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+    assert os.getpid() not in (child.pid,)
 
 
 def test_breakwin_names_the_phase_and_the_next_focus():
@@ -216,8 +301,20 @@ def _app(monkeypatch, tmp_path, **overrides):
         return made
 
     monkeypatch.setattr(ui.pomodoro, "Pomodoro", factory)
-    monkeypatch.setattr(ui, "_popen",
-                        lambda argv, **kw: procs.append(FakeProc()) or procs[-1])
+    argvs = []
+
+    def fake_popen(argv, **kw):
+        argvs.append(list(argv))
+        procs.append(FakeProc())
+        return procs[-1]
+
+    monkeypatch.setattr(ui, "_popen", fake_popen)
+    monkeypatch.setattr(ui.focuslock, "overlay_geometry", lambda mons=None: {
+        "left": 0, "top": 0, "width": 1920, "height": 1080,
+        "monitors": [{"left": 0, "top": 0, "width": 1920, "height": 1080,
+                      "primary": True}],
+        "clock_index": 0,
+    })
 
     captured = {}
 
@@ -228,7 +325,17 @@ def _app(monkeypatch, tmp_path, **overrides):
     page = FakePage()
     ui.main(page, data_dir=str(tmp_path / "data" / "moon-tracker"))
     return {"tick": captured["tick"], "pom": poms[0], "clock": clock,
-            "procs": procs, "home": page.added[0]}
+            "procs": procs, "argvs": argvs, "home": page.added[0]}
+
+
+DUAL = {
+    "left": 0, "top": 0, "width": 4800, "height": 1080,
+    "monitors": [
+        {"left": 0, "top": 0, "width": 1920, "height": 1080, "primary": False},
+        {"left": 1920, "top": 0, "width": 2880, "height": 1080, "primary": True},
+    ],
+    "clock_index": 1,
+}
 
 
 def test_a_finished_focus_spawns_one_break_screen(monkeypatch, tmp_path):
@@ -305,6 +412,76 @@ def test_auto_break_off_parks_the_finished_focus_until_a_tap(monkeypatch, tmp_pa
 
     assert pom.phase == pomodoro.SHORT_BREAK
     assert len(app["procs"]) == 1                 # and the screen follows the break
+
+
+# --- one child per monitor: rects in argv, primary first, failures per screen ---
+
+def test_every_monitor_gets_a_screen_and_only_the_primary_grabs(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.focuslock, "overlay_geometry", lambda mons=None: DUAL)
+    pom, tick = app["pom"], app["tick"]
+
+    pom.start_focus()
+    app["clock"].now += pom.focus_sec
+    tick(1)
+    assert len(app["procs"]) == 1  # the primary child comes up first
+    assert "--primary" in app["argvs"][0]
+    assert "--left" in app["argvs"][0] and "1920" in app["argvs"][0]
+
+    _ticks(app, 2)
+    assert len(app["procs"]) == 2  # the secondary follows on the next ticks
+    assert "--primary" not in app["argvs"][1]
+    assert "0" in app["argvs"][1]  # its own left=0 rect
+
+
+def test_a_secondary_that_keeps_dying_leaves_the_break_running(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.focuslock, "overlay_geometry", lambda mons=None: DUAL)
+    pom = app["pom"]
+    _start_a_break(app)
+    _ticks(app, 2)
+    assert len(app["procs"]) == 2
+
+    for _ in range(4):  # secondary (procs[1] and its respawns) dies early every time
+        app["procs"][-1].code = 4
+        _ticks(app, 12)
+
+    assert pom.phase == pomodoro.SHORT_BREAK  # the primary still covers its screen
+    assert app["procs"][0].code is None       # primary child untouched
+
+
+def test_the_primary_exhausting_its_retries_ends_the_break(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.focuslock, "overlay_geometry", lambda mons=None: DUAL)
+    pom = app["pom"]
+    _start_a_break(app)
+    _ticks(app, 2)
+    assert len(app["procs"]) == 2
+
+    primary = app["procs"][0]  # spawned first: it is the primary (clock) child
+    for _ in range(4):  # primary dies early through its whole backoff budget
+        primary.code = 4
+        before = len(app["procs"])
+        _ticks(app, 12)
+        if len(app["procs"]) > before:
+            primary = app["procs"][-1]  # its respawn is the newest spawn
+
+    assert pom.phase == pomodoro.IDLE
+
+
+def test_end_break_on_a_secondary_ends_everything(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    monkeypatch.setattr(ui.focuslock, "overlay_geometry", lambda mons=None: DUAL)
+    pom = app["pom"]
+    _start_a_break(app)
+    _ticks(app, 2)
+    assert len(app["procs"]) == 2
+
+    app["procs"][1].code = 3  # End break pressed on the secondary screen
+    app["tick"](9)
+
+    assert pom.phase == pomodoro.IDLE
+    assert all(p.stdin.closed for p in app["procs"])
 
 
 # --- an early session death: distinct code, backed-off retries, then it ends ---

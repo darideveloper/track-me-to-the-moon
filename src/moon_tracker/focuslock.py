@@ -56,25 +56,43 @@ def monitors() -> list[dict]:
 
 
 def overlay_geometry(mons: list[dict] | None = None) -> dict | None:
-    """Rect for one window over every monitor, plus the primary's slice of it.
+    """Per-monitor rects for the break screens, plus the chosen clock monitor.
 
-    `primary_left` and `primary_width` drive the Row that places the break content
-    on the primary: absolute `left` inside a Stack did not apply in the probe.
+    One window per monitor (never a union-sized one: its first GL surface
+    races the 1280x720 default and comes up black). The clock monitor is the
+    one flagged primary, else the largest by area — macOS mss never flags
+    one. Rects keep mss coordinates as-is, negative origins included.
     """
     mons = monitors() if mons is None else mons
     if not mons:
         return None
+    physical = [m for m in mons[1:] if "width" in m and "height" in m]
+    if not physical:
+        physical = [mons[0]] if "width" in mons[0] and "height" in mons[0] else []
+        if not physical:
+            return None
+    rects = [
+        {
+            "left": int(m.get("left", 0)),
+            "top": int(m.get("top", 0)),
+            "width": int(m["width"]),
+            "height": int(m["height"]),
+            "primary": bool(m.get("is_primary")),
+        }
+        for m in physical
+    ]
+    clock = next((i for i, r in enumerate(rects) if r["primary"]), None)
+    if clock is None:
+        clock = max(range(len(rects)), key=lambda i: rects[i]["width"] * rects[i]["height"])
+    rects[clock]["primary"] = True
     virt = mons[0]
-    rest = mons[1:] or [virt]
-    primary = next((m for m in rest if m.get("is_primary")), rest[0])
-    left, top = virt.get("left", 0), virt.get("top", 0)
     return {
-        "left": left,
-        "top": top,
-        "width": virt.get("width", 0),
-        "height": virt.get("height", 0),
-        "primary_left": primary.get("left", 0) - left,
-        "primary_width": primary.get("width", 0),
+        "left": int(virt.get("left", 0)),
+        "top": int(virt.get("top", 0)),
+        "width": int(virt.get("width", 0)),
+        "height": int(virt.get("height", 0)),
+        "monitors": rects,
+        "clock_index": clock,
     }
 
 
@@ -199,6 +217,31 @@ def kill_windows_of(root_pid: int) -> list[int]:
         try:
             os.kill(pid, signal.SIGTERM)
             killed.append(pid)
+        except Exception:
+            pass
+    return killed
+
+
+def kill_descendants(root_pid: int) -> list[int]:
+    """SIGTERM every descendant of `root_pid`; the cross-platform client kill.
+
+    The Flet client is spawned under the break-screen process on every
+    platform, so the process tree is the one handle that works off X11
+    (where `kill_windows_of` reads the pid back from the window instead).
+    """
+    killed: list[int] = []
+    try:
+        import psutil
+
+        children = psutil.Process(root_pid).children(recursive=True)
+    except Exception:
+        return killed
+    for child in children:
+        if child.pid <= 1 or child.pid == os.getpid():
+            continue
+        try:
+            child.terminate()
+            killed.append(child.pid)
         except Exception:
             pass
     return killed

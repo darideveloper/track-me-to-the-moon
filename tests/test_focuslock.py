@@ -96,6 +96,25 @@ def test_a_window_owned_by_a_descendant_is_recognised():
     assert focuslock._descends_from(os.getppid(), os.getpid()) is False  # not upwards
 
 
+def test_kill_descendants_ends_spawned_children():
+    import os
+    import subprocess
+    import time
+
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        killed = focuslock.kill_descendants(os.getpid())
+        assert child.pid in killed
+        for _ in range(50):
+            if child.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert child.poll() is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
 def test_the_killer_never_targets_pid_one_or_ourselves():
     import os
 

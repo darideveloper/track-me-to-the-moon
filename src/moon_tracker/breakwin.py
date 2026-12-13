@@ -1,4 +1,4 @@
-"""The break screen: one disposable process that owns every monitor for one break.
+"""The break screen: one disposable process per monitor for one break.
 
 `ui.py` starts it when a break begins, with an absolute end time. It exits `0` when
 the countdown reaches that time and `3` when someone ends the break early (`End
@@ -57,6 +57,29 @@ def next_line(focus_sec: int, index: int, every: int) -> str:
     return f"Next: focus {minutes:02d}:{seconds:02d} · focus {index} of {every}"
 
 
+def _cleanup_client(handle=None) -> None:
+    """Take the Flet client down with us, on every platform.
+
+    Descendants first (the client is spawned under us everywhere); the X11
+    window lookup is the fallback handle on Linux, a no-op elsewhere. Every
+    exit path goes through here — the orphan watcher included — or the
+    client's window outlives the break screen that owned it.
+    """
+    focuslock.release()
+    if focuslock.kill_descendants(os.getpid()):
+        return
+    import signal
+
+    pid = focuslock.window_pid(handle) if handle is not None else None
+    if pid and pid > 1 and pid != os.getpid():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    else:
+        focuslock.kill_windows_of(os.getpid())
+
+
 def _watch_parent() -> None:
     """EOF on stdin means the tracker is gone: drop the screen instead of orphaning it.
 
@@ -69,11 +92,24 @@ def _watch_parent() -> None:
     except Exception:
         pass
     finally:
+        _cleanup_client()
         os._exit(EXIT_USER)
 
 
+def apply_chrome(page, platform: str = sys.platform) -> None:
+    """Borderless where Flet owns the switch; Linux keeps its X11 hint path.
+
+    GTK ignores `title_bar_hidden` and `frameless` kills the Flutter view
+    there (probed, ADR 0005), so Linux is left to `focuslock.undecorate`.
+    """
+    if page.window is None:
+        return
+    if platform in ("win32", "darwin"):
+        page.window.title_bar_hidden = True
+
+
 def run(until: float, phase: str, focus_sec: int, index: int, every: int,
-        today: str) -> None:
+        today: str, rect: dict, primary: bool = False) -> None:
     def main(page: ft.Page) -> None:
         page.title = TITLE
         page.bgcolor = brand.NIGHT_SKY
@@ -98,25 +134,40 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER),
         )
 
-        geom = focuslock.overlay_geometry()
-        if geom is None:
+        if not rect.get("width") or not rect.get("height"):
             os._exit(EXIT_USER)  # no screen to own
-        # Geometry BEFORE the first add: a window that starts at 255x411 and jumps to
-        # the union rect never gets a matching GL surface ("Timed out waiting for
-        # OpenGL frame of size 5280x1620 (have 1280x720)"), and the page blocks before
-        # it can undecorate or grab. The working probe set everything up front.
+        # Undecorate BEFORE the resize, while the window is still at its start
+        # size: changing the frame decorations after the resize makes the WM
+        # reframe mid-resize and Flutter's frame wait times out ("Timed out
+        # waiting for OpenGL frame") — bisected live, delay included. One
+        # transition only: drop the decorations, then grow into the rect.
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            owned = focuslock._owned_windows(os.getpid())
+            if owned:
+                focuslock.undecorate(owned[0][0], True)
+                time.sleep(0.3)  # the WM re-reads the hint before the resize lands
+                break
+            time.sleep(0.05)
+        # Warm start, then grow: presenting the first frames at the client's
+        # native size and only then resizing to the monitor rect avoids the
+        # frame-size race ("Timed out waiting for OpenGL frame") that a cold
+        # resize from 1280x720 loses ~1 time in 4 under load (probed). The
+        # resize of a warm engine is routine; a cold one is not.
         if page.window is not None:
-            page.window.resizable = False
             page.window.always_on_top = True
-            page.window.left = geom["left"]
-            page.window.top = geom["top"]
-            page.window.width = geom["width"]
-            page.window.height = geom["height"]
-        spacer = max(0, int(geom.get("primary_left") or 0))
-        page.add(ft.Row([ft.Container(width=spacer, bgcolor=brand.NIGHT_SKY), body],
-                        spacing=0, expand=True))
+            apply_chrome(page)
+        page.add(body)
         if page.window is not None:
             page.window.focused = True
+            page.update()
+        time.sleep(1.0)
+        if page.window is not None:
+            page.window.resizable = False
+            page.window.left = rect["left"]
+            page.window.top = rect["top"]
+            page.window.width = rect["width"]
+            page.window.height = rect["height"]
             page.update()
 
         handle = focuslock.own_window()
@@ -128,33 +179,27 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
             left alone its fullscreen window stays on screen with nothing behind it.
             Its window is the only handle we have on it.
             """
-            focuslock.release()
-            import signal
-
-            pid = focuslock.window_pid(handle) if handle is not None else None
-            if pid and pid > 1 and pid != os.getpid():
-                try:
-                    os.kill(pid, signal.SIGTERM)
-                except Exception:
-                    pass
-            else:
-                focuslock.kill_windows_of(os.getpid())
+            _cleanup_client(handle)
             os._exit(code)
 
         if handle is None:
             print("break screen: own window not found — showing without the lock",
                   file=sys.stderr, flush=True)
         else:
-            time.sleep(0.3)  # let the WM finish mapping it before we touch the frame
-            focuslock.undecorate(handle, True)  # no titlebar shaving the coverage
-            time.sleep(0.2)  # Xfwm4 re-reads the hint on the property change
-            if focuslock.lock(handle):
-                # Keys never reach Flutter once the keyboard is grabbed: read Esc here.
-                focuslock.watch_escape(focuslock.grab_display(),
-                                       lambda: quit_screen(EXIT_USER))
-            else:
-                print("break screen: input lock unavailable on this display",
-                      file=sys.stderr, flush=True)
+            # GTK re-asserts its decorations on the resize, undoing the early
+            # hint: repeat it on the warm, viewable window (frames are flowing
+            # by now, so the reframe no longer races the first surface).
+            focuslock.undecorate(handle, True)
+            time.sleep(0.2)
+            if primary:
+                # One grab for the whole display server, owned by the primary
+                # child's window; keys never reach Flutter, so Esc is read here.
+                if focuslock.lock(handle):
+                    focuslock.watch_escape(focuslock.grab_display(),
+                                           lambda: quit_screen(EXIT_USER))
+                else:
+                    print("break screen: input lock unavailable on this display",
+                          file=sys.stderr, flush=True)
 
         page.run_task(_tick, page, clock, until, quit_screen)
 
@@ -173,7 +218,7 @@ async def _tick(page: ft.Page, clock: ft.Text, until: float, quit_screen) -> Non
         await asyncio.sleep(0.25)
 
 
-def main_cli(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="moon-tracker break screen")
     ap.add_argument("--until", type=float, required=True, help="epoch seconds to stop at")
     ap.add_argument("--phase", default="short_break")
@@ -181,10 +226,24 @@ def main_cli(argv: list[str] | None = None) -> int:
     ap.add_argument("--index", type=int, default=1)
     ap.add_argument("--every", type=int, default=4)
     ap.add_argument("--today", default="00:00:00")
-    args = ap.parse_args(argv)
+    ap.add_argument("--left", type=int, default=0)
+    ap.add_argument("--top", type=int, default=0)
+    ap.add_argument("--width", type=int, default=0)
+    ap.add_argument("--height", type=int, default=0)
+    ap.add_argument("--primary", action="store_true",
+                    help="this monitor owns the keyboard grab (Linux)")
+    return ap
+
+
+def main_cli(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
     if not sys.stdin.isatty():
         threading.Thread(target=_watch_parent, daemon=True, name="moon-break-orphan").start()
-    run(args.until, args.phase, args.focus_sec, args.index, args.every, args.today)
+    rect = {"left": args.left, "top": args.top,
+            "width": args.width, "height": args.height}
+    run(args.until, args.phase, args.focus_sec, args.index, args.every,
+        args.today, rect, primary=args.primary)
+    _cleanup_client()  # session ended on its own: the client must not outlive us
     if session_ended_early(args.until, time.time()):
         print("break screen: session ended early", file=sys.stderr, flush=True)
         return EXIT_EARLY

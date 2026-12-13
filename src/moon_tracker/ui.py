@@ -1245,7 +1245,8 @@ def main(page: ft.Page, data_dir=None) -> None:
     pomodoro_line.on_click = on_pomodoro_click
 
     # --- Ultra focus: a disposable process owns the screens through a break ---
-    overlay_state: dict = {"proc": None}
+    overlay_state: dict = {"procs": {}, "rects": [], "clock": 0,
+                           "attempts": {}, "retry": {}, "born": {}}
     # Early-death respawns: backoff in ticker seconds (the poll runs every 1s).
     # ponytail: 3 retries max; a client that dies deterministically every time
     # still loses the break — the log says (4) per attempt, so it is visible.
@@ -1263,38 +1264,64 @@ def main(page: ft.Page, data_dir=None) -> None:
         """Whether a finished break starts the next focus without a tap."""
         return bool(cfg.get("pomodoro_auto_focus", False))
 
-    def overlay_argv(until: float) -> list[str]:
-        """The child's whole input: it never touches the database or the settings."""
+    def overlay_argv(until: float, rect: dict, primary: bool) -> list[str]:
+        """One child's whole input: its monitor rect, never the database or settings."""
         try:
             today = format_hms(store.worked_seconds_today(con))
         except Exception:
             today = format_hms(0)
-        return [sys.executable, "-m", "moon_tracker.breakwin",
+        argv = [sys.executable, "-m", "moon_tracker.breakwin",
                 "--until", f"{until:.3f}",
                 "--phase", pom.phase,
                 "--focus-sec", str(pom.focus_sec),
                 "--index", str(pom.completed_focus + 1),
                 "--every", str(pom.long_break_every),
-                "--today", today]
+                "--today", today,
+                "--left", str(rect["left"]), "--top", str(rect["top"]),
+                "--width", str(rect["width"]), "--height", str(rect["height"])]
+        if primary:
+            argv.append("--primary")
+        return argv
 
-    def spawn_break_overlay(fresh: bool = True) -> None:
-        """Start the screen as its own process, so this window is never touched."""
-        if overlay_state["proc"] is not None:
-            return
-        if fresh:  # a new break gets its early-death retries back
-            overlay_state.update({"attempts": 0, "retry_in": 0})
+    def _spawn_one(index: int) -> None:
+        rect = overlay_state["rects"][index]
         until = time.time() + pom.remaining()
-        print(f"break screen: spawning for {until - time.time():.1f}s", file=sys.stderr, flush=True)
         try:
-            overlay_state["born"] = time.time()
-            overlay_state["proc"] = _popen(
-                overlay_argv(until),
+            overlay_state["born"][index] = time.time()
+            overlay_state["procs"][index] = _popen(
+                overlay_argv(until, rect, index == overlay_state["clock"]),
                 stdin=subprocess.PIPE,  # held open: EOF tells the child we are gone
                 stdout=subprocess.DEVNULL, stderr=None,  # its errors land in our log
                 start_new_session=True,  # one group to kill: the child and its client
             )
         except Exception:
             log.exception("break screen could not start")
+
+    def spawn_break_overlay(fresh: bool = True) -> None:
+        """Start one screen per monitor, each its own process (snapshot for this break).
+
+        The primary child comes up first and owns the keyboard grab; the rest
+        follow one per tick so their Flet clients don't collide at startup.
+        """
+        if overlay_state["rects"]:
+            return  # this break already has its screens (or its stagger pending)
+        geom = focuslock.overlay_geometry()
+        if geom is None:
+            return
+        if fresh:  # a new break gets its early-death retries back
+            overlay_state.update({"attempts": {}, "retry": {}})
+        overlay_state["rects"] = geom["monitors"]
+        overlay_state["clock"] = geom["clock_index"]
+        until = time.time() + pom.remaining()
+        print(f"break screen: spawning for {until - time.time():.1f}s "
+              f"x{len(geom['monitors'])}", file=sys.stderr, flush=True)
+        _spawn_one(geom["clock_index"])
+        order = 1
+        for i in range(len(geom["monitors"])):
+            if i == geom["clock_index"]:
+                continue
+            overlay_state["retry"][i] = order + 1  # +1: this tick's poll already ran
+            order += 1
 
     def _kill_overlay(proc) -> None:
         """Close the pipe the child watches, then take its whole group down.
@@ -1310,7 +1337,9 @@ def main(page: ft.Page, data_dir=None) -> None:
         except Exception:
             pass
         # The Flet client lives in its own session, so it survives a killpg of the
-        # child. Its window is the only handle on that process.
+        # child: take its process tree down first (every platform), then the
+        # X11 window lookup as the fallback handle.
+        focuslock.kill_descendants(proc.pid)
         focuslock.kill_windows_of(proc.pid)
         if proc.poll() is not None:
             return
@@ -1328,11 +1357,13 @@ def main(page: ft.Page, data_dir=None) -> None:
                 pass
 
     def stop_break_overlay() -> None:
-        """End the screen now, however it went."""
-        proc = overlay_state["proc"]
-        overlay_state["proc"] = None
-        overlay_state["retry_in"] = 0  # no respawn may outlive the break
-        _kill_overlay(proc)
+        """End every screen now, however it went."""
+        procs = overlay_state["procs"]
+        overlay_state["procs"] = {}
+        overlay_state["rects"] = []
+        overlay_state["retry"] = {}  # no respawn may outlive the break
+        for proc in procs.values():
+            _kill_overlay(proc)
 
     def start_focus_now() -> None:
         """The cycle's own next step; the Launch gate still decides tracking."""
@@ -1352,37 +1383,48 @@ def main(page: ft.Page, data_dir=None) -> None:
         refresh_clock()
 
     def poll_break_overlay() -> None:
-        """A screen that has exited means its break is over, whichever way it went.
+        """Per-monitor screen health: respawn the dead, end the break for the primary.
 
-        One exception: a session that ended early (EXIT_EARLY, the client died
-        before the countdown did) is respawned a few times with backoff inside
-        the same break — the deaths cluster in the focus-end load burst, so the
-        retry waits it out instead of dying alongside the first attempt.
+        An early session death (EXIT_EARLY, the client died before the
+        countdown did) is respawned a few times with backoff inside the same
+        break — the deaths cluster in the focus-end load burst, so the retry
+        waits it out. A secondary that exhausts its retries just leaves that
+        screen uncovered; the primary (grab owner) giving up ends the break,
+        as does End-break pressed on any screen. Timers set this tick start
+        counting next tick.
         """
-        proc = overlay_state["proc"]
-        if proc is None:
-            if overlay_state.get("retry_in"):
-                overlay_state["retry_in"] -= 1
-                if (overlay_state["retry_in"] <= 0
-                        and pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)):
-                    spawn_break_overlay(fresh=False)
-            return
-        if proc.poll() is None:
-            return
-        code = proc.poll()
-        overlay_state["proc"] = None
-        print(f"break screen: exited ({code}) after "
-              f"{time.time() - overlay_state.get('born', time.time()):.1f}s",
-              file=sys.stderr, flush=True)
-        _kill_overlay(proc)  # a dead child still holds the pipe we opened
-        if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
-            attempts = overlay_state.get("attempts", 0) + 1
-            overlay_state["attempts"] = attempts
+        timers = dict(overlay_state["retry"])
+        for i, proc in list(overlay_state["procs"].items()):
+            code = proc.poll()
+            if code is None:
+                continue
+            del overlay_state["procs"][i]
+            print(f"break screen[{i}]: exited ({code}) after "
+                  f"{time.time() - overlay_state['born'].get(i, time.time()):.1f}s",
+                  file=sys.stderr, flush=True)
+            _kill_overlay(proc)  # a dead child still holds the pipe we opened
+            if pom.phase not in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+                continue
+            if code == breakwin.EXIT_USER:
+                end_break_now()
+                return
+            attempts = overlay_state["attempts"].get(i, 0) + 1
+            overlay_state["attempts"][i] = attempts
             if (code == breakwin.EXIT_EARLY and attempts <= len(RETRY_BACKOFF)
                     and pom.remaining() > 20):
-                overlay_state["retry_in"] = RETRY_BACKOFF[attempts - 1]
+                overlay_state["retry"][i] = RETRY_BACKOFF[attempts - 1]
+            elif i == overlay_state["clock"]:
+                end_break_now()
                 return
-            end_break_now()
+        if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+            for i, left in timers.items():
+                left -= 1
+                if left <= 0:
+                    overlay_state["retry"].pop(i, None)
+                    if i not in overlay_state["procs"] and i < len(overlay_state["rects"]):
+                        _spawn_one(i)
+                else:
+                    overlay_state["retry"][i] = left
 
     home_view = ft.Column([], visible=True)
     settings_view = ft.Column([], visible=False)
