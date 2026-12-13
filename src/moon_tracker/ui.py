@@ -524,7 +524,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                              else f"● {view['status']}")
         if forced():
             status_dot.bgcolor = brand.ACCENT_SKY
-            status_text.value = "● Background recording"
+            status_text.value = "● Bg Recording"
         toggle_caption.value = view["caption"]
         toggle_caption.tooltip = view["tooltip"]
         if kind == "focus":

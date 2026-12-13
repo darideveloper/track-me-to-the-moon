@@ -22,6 +22,13 @@ class FakeDevice:
         self.primed = frame is not None and frame.f_lasti != -1
         if self._signal is not None:
             self._signal.set()
+        # Like a real device: pull frames until the stream exhausts (bounded,
+        # because the bed loop legitimately never ends).
+        try:
+            for _ in range(64):
+                generator.send(1024)
+        except StopIteration:
+            pass
 
     def set_master_volume(self, value):
         self.volume = value
@@ -41,6 +48,7 @@ class FakeEngine:
     def __init__(self):
         self.played = []
         self.primed = []
+        self.yielded = 0
         self.done = threading.Event()
         self.started = threading.Event()
         self.devices = []
@@ -52,9 +60,10 @@ class FakeEngine:
         self.played.append(path)
         self.done.set()
 
-        def stream():
+        def stream():  # finite, like a real cue file: 3 chunks then EOF
             self.primed.append(path)
-            while True:
+            for _ in range(3):
+                self.yielded += 1
                 yield b"\x00\x00"
 
         return stream()
@@ -97,7 +106,7 @@ def test_the_ring_repeats_until_stopped(tmp_path):
     audio = _audio(tmp_path, engine)
 
     assert audio.start_ring() is True
-    time.sleep(3.4)  # rings at ~1.0 s and ~2.8 s (1 s of silence + 0.8 s in flight)
+    time.sleep(3.4)  # rings at ~1.0 s and ~2.4 s (1 s of silence + 0.4 s drain)
     audio.stop_ring()
     played = len(engine.played)
     assert played >= 2  # it really loops, one second apart
@@ -193,7 +202,12 @@ def test_cue_stream_is_primed_before_start(tmp_path):
 
 
 def test_every_cue_outlives_its_file(tmp_path, monkeypatch):
-    """A suspended or Bluetooth sink wakes late: the device must stay open."""
+    """A cold sink pulls late: the device closes only after full consumption.
+
+    The fake device pumps the stream to exhaustion inside `start()`, so a
+    correct `_play_once` must have every chunk pulled before it closes —
+    the old fixed `sleep(duration + 0.8)` closed on schedule regardless.
+    """
     engine = FakeEngine()
     info = type("Info", (), {"duration": 0.45})()
     engine.get_file_info = lambda path: info
@@ -202,7 +216,8 @@ def test_every_cue_outlives_its_file(tmp_path, monkeypatch):
 
     sound.Audio._play_once(engine, str(tmp_path / "break_done.wav"))
 
-    assert slept and slept[-1] >= 0.45 + 0.5
+    assert engine.yielded == 3  # the whole file was pulled by the device
+    assert slept == [0.4]  # only the post-exhaustion drain grace remains
     assert engine.devices[-1].closed
 
 

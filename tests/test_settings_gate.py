@@ -261,7 +261,7 @@ def test_forced_mode_locks_the_api_fields(monkeypatch, tmp_path):
 
 def test_forced_mode_shows_background_recording(monkeypatch, tmp_path):
     page, _ = _build(monkeypatch, tmp_path, clock=True, always_record=True)
-    assert "● Background recording" in _home_texts(page)
+    assert "● Bg Recording" in _home_texts(page)
 
 
 def test_normal_mode_keeps_every_control(monkeypatch, tmp_path):
@@ -269,4 +269,4 @@ def test_normal_mode_keeps_every_control(monkeypatch, tmp_path):
     assert _session_open(tmp_path) == 0
     assert _sync_button(page).visible is True
     assert _by_label(page, "API base URL").disabled is False
-    assert "● Background recording" not in _home_texts(page)
+    assert "● Bg Recording" not in _home_texts(page)

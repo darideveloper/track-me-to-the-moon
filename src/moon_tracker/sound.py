@@ -36,6 +36,27 @@ def _started(engine, path) -> object:
     return stream
 
 
+def _tracked(engine, path, done: threading.Event):
+    """A cue stream that sets `done` when the device has pulled every frame.
+
+    The device drives this generator with `send(framecount)`; exhaustion means
+    the file is fully in the device buffer, however long a cold or suspended
+    sink took to wake up and start asking.
+    """
+    stream = engine.stream_file(str(path), frames_to_read=1)
+    try:
+        next(stream)  # prime and discard one frame, same as `_started`
+        chunk = stream.send(1)
+        while True:
+            frames = yield chunk
+            try:
+                chunk = stream.send(frames or 1)
+            except StopIteration:
+                return
+    finally:
+        done.set()
+
+
 class Audio:
     """Two short cues plus a playlist that loops.
 
@@ -115,7 +136,7 @@ class Audio:
         return True
 
     def stop_ring(self) -> None:
-        """Silence the loop now; the file in flight finishes on its own (~1.4 s)."""
+        """Silence the loop now; the file in flight finishes on its own (~1 s)."""
         self._ringing.clear()
         self._ring_stop.set()
 
@@ -127,19 +148,30 @@ class Audio:
 
     @staticmethod
     def _play_once(engine, path: str) -> None:
-        """Play one file to completion on its own device, then let it go."""
+        """Play one file on its own device; close only once it is consumed.
+
+        A fixed sleep after `start()` assumes the sink pulls frames in real
+        time from t=0. A cold Bluetooth sink (or a busy UI thread) can delay
+        the first callback past that window, and closing then eats the cue —
+        silent, with the failure visible only at debug level. Wait for the
+        stream to exhaust instead, bounded so a dead device cannot hang us.
+        """
         duration = 0.6
         try:
             duration = float(engine.get_file_info(path).duration)
         except Exception:
             pass
         device = None
+        done = threading.Event()
         try:
+            stream = _tracked(engine, path, done)
+            next(stream)  # primed: the device sends on its first callback
             device = engine.PlaybackDevice()
-            device.start(_started(engine, path))
-            time.sleep(duration + 0.8)
+            device.start(stream)
+            done.wait(timeout=duration + 3.0)
+            time.sleep(0.4)  # let the last frames drain out of the buffer
         except Exception as exc:
-            log.debug("cue failed: %s", exc)
+            log.warning("cue failed: %s", exc)
         finally:
             if device is not None:
                 try:
