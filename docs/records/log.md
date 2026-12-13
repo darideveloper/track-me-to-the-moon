@@ -26,3 +26,6 @@ Shipped: the break knob rests at the right end with the waning crescent turned 1
 ## ultra-focus — 2026-12-09
 Shipped: the break screen is its own disposable process — full-desktop coverage, self-undecorated, keyboard held with Esc read from the grab, pointer free so End break clicks — plus `pomodoro_auto_break` (on) and `pomodoro_auto_focus` (off) in the Pomodoro card — `fc550fe` on main, 210 tests green, self-review pass · local — prod unproven.
 Decided: docs/decisions/0005-break-screen-process.md
+
+## break-screen-respawn — 2026-12-13
+Shipped: a break screen whose client dies at startup (GL resize race) exits (4) instead of masquerading as a finished break, and the tracker respawns it up to 3 times with 2/4/8 s backoff inside the same break — `64bda68`+`3ab8ba5` on main, 216 tests green, self-review changes-requested on the first single-retry version then fixed; a race-hit recovery is unit-proven, not yet live-proven.
