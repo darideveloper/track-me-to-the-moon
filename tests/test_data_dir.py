@@ -155,6 +155,25 @@ def test_a_live_instance_holds_the_data_dir(tmp_path):
     assert app.acquire_instance_lock(tmp_path) is None
 
 
+def test_show_request_roundtrips_once(tmp_path):
+    from moon_tracker import app
+
+    assert app.consume_show_request(tmp_path) is False
+    app.request_show(tmp_path)
+    assert app.consume_show_request(tmp_path) is True
+    assert app.consume_show_request(tmp_path) is False
+
+
+def test_acquiring_the_lock_clears_a_stale_show_request(tmp_path):
+    from moon_tracker import app
+
+    app.request_show(tmp_path)
+    lock = app.acquire_instance_lock(tmp_path)
+    assert lock is not None
+    assert app.consume_show_request(tmp_path) is False
+    app.release_instance_lock(lock)
+
+
 def test_a_stale_pid_file_is_replaced_and_released(tmp_path):
     from moon_tracker import app
 

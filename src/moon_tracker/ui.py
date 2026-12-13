@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import flet as ft
 
 from . import ambient, brand, config, debuglog, desktop_entry, music, notify, pomodoro
-from . import breakwin, focuslock, presence, sound, store, sync
+from . import app, breakwin, focuslock, presence, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -1495,7 +1495,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         if closing.is_set():
             return
         refresh_forced()
-        if tray_state["show"]:
+        if tray_state["show"] or app.consume_show_request(ddir):
             tray_state["show"] = False
             if page.window is not None:
                 page.window.visible = True

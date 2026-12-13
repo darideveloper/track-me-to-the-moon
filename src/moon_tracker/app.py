@@ -135,6 +135,31 @@ def _icon(running: bool):
     return img
 
 
+SHOW_REQUEST_FILE = "show.request"
+
+
+def request_show(ddir) -> None:
+    """Ask the running instance to bring its window to the front.
+
+    A second launch drops this file instead of starting; the running app's
+    ticker consumes it. This is the way back when the window is hidden to a
+    tray the desktop panel cannot display.
+    """
+    try:
+        (Path(ddir) / SHOW_REQUEST_FILE).write_text("show\n")
+    except OSError:
+        pass
+
+
+def consume_show_request(ddir) -> bool:
+    """True once per request_show; the request is spent by consuming it."""
+    try:
+        (Path(ddir) / SHOW_REQUEST_FILE).unlink()
+        return True
+    except OSError:
+        return False
+
+
 def acquire_instance_lock(ddir) -> Path | None:
     """One live instance per data dir, via a pid file. None when one holds it."""
     path = Path(ddir) / "instance.pid"
@@ -155,6 +180,7 @@ def acquire_instance_lock(ddir) -> Path | None:
             continue
         with os.fdopen(fd, "w") as f:
             f.write(str(os.getpid()))
+        consume_show_request(ddir)  # a stale request must not flash the window
         return path
     return None
 
@@ -314,7 +340,8 @@ def main() -> None:
 
         lock = acquire_instance_lock(ddir)
         if lock is None:
-            print(f"moon-tracker is already running on {ddir}")
+            request_show(ddir)
+            print(f"moon-tracker is already running on {ddir} (window brought to front)")
             return
         try:
             ui.run(ddir)
