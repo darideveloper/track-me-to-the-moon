@@ -2,7 +2,9 @@
 
 `ui.py` starts it when a break begins, with an absolute end time. It exits `0` when
 the countdown reaches that time and `3` when someone ends the break early (`End
-break` or three seconds of Esc). Nothing is restored on the way out: the process
+break` or three seconds of Esc). `4` means the Flet session itself ended before the
+countdown did (the client died) — the parent respawns it once instead of reading
+the death as a finished break. Nothing is restored on the way out: the process
 dies and its window, its geometry and its input grab die with it, which is why the
 tracker's own window can never be left oversized or moved.
 
@@ -26,6 +28,7 @@ from . import brand, focuslock
 TITLE = "Track Me to the Moon — break"
 EXIT_EXPIRED = 0
 EXIT_USER = 3
+EXIT_EARLY = 4
 
 
 def phase_label(phase: str) -> str:
@@ -36,6 +39,11 @@ def phase_label(phase: str) -> str:
 def remaining_sec(until: float, now: float) -> int:
     """Seconds left, rounded up like the tracker's own clock, never negative."""
     return int(max(0, math.ceil(until - now)))
+
+
+def session_ended_early(until: float, now: float) -> bool:
+    """True when the Flet session returned before the break's own end time."""
+    return now < until
 
 
 def countdown(until: float, now: float) -> str:
@@ -177,6 +185,9 @@ def main_cli(argv: list[str] | None = None) -> int:
     if not sys.stdin.isatty():
         threading.Thread(target=_watch_parent, daemon=True, name="moon-break-orphan").start()
     run(args.until, args.phase, args.focus_sec, args.index, args.every, args.today)
+    if session_ended_early(args.until, time.time()):
+        print("break screen: session ended early", file=sys.stderr, flush=True)
+        return EXIT_EARLY
     return EXIT_EXPIRED
 
 

@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import flet as ft
 
 from . import ambient, brand, config, debuglog, desktop_entry, music, notify, pomodoro
-from . import focuslock, presence, sound, store, sync
+from . import breakwin, focuslock, presence, sound, store, sync
 from . import version as _version
 from .app import _now, start_background_threads
 
@@ -1201,10 +1201,12 @@ def main(page: ft.Page, data_dir=None) -> None:
                 "--every", str(pom.long_break_every),
                 "--today", today]
 
-    def spawn_break_overlay() -> None:
+    def spawn_break_overlay(fresh: bool = True) -> None:
         """Start the screen as its own process, so this window is never touched."""
         if overlay_state["proc"] is not None:
             return
+        if fresh:  # a new break gets its one early-death respawn back
+            overlay_state["respawned"] = False
         until = time.time() + pom.remaining()
         print(f"break screen: spawning for {until - time.time():.1f}s", file=sys.stderr, flush=True)
         try:
@@ -1273,16 +1275,25 @@ def main(page: ft.Page, data_dir=None) -> None:
         refresh_clock()
 
     def poll_break_overlay() -> None:
-        """A screen that has exited means its break is over, whichever way it went."""
+        """A screen that has exited means its break is over, whichever way it went.
+
+        One exception: a session that ended early (EXIT_EARLY, the client died
+        before the countdown did) is respawned once inside the same break.
+        """
         proc = overlay_state["proc"]
         if proc is None or proc.poll() is None:
             return
+        code = proc.poll()
         overlay_state["proc"] = None
-        print(f"break screen: exited ({proc.returncode}) after "
+        print(f"break screen: exited ({code}) after "
               f"{time.time() - overlay_state.get('born', time.time()):.1f}s",
               file=sys.stderr, flush=True)
         _kill_overlay(proc)  # a dead child still holds the pipe we opened
         if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+            if code == breakwin.EXIT_EARLY and not overlay_state.get("respawned"):
+                overlay_state["respawned"] = True
+                spawn_break_overlay(fresh=False)
+                return
             end_break_now()
 
     home_view = ft.Column([], visible=True)
