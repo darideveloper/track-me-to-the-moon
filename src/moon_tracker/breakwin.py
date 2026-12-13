@@ -3,8 +3,8 @@
 `ui.py` starts it when a break begins, with an absolute end time. It exits `0` when
 the countdown reaches that time and `3` when someone ends the break early (`End
 break` or three seconds of Esc). `4` means the Flet session itself ended before the
-countdown did (the client died) — the parent respawns it once instead of reading
-the death as a finished break. Nothing is restored on the way out: the process
+countdown did (the client died) — the parent retries it with backoff instead of
+reading the death as a finished break. Nothing is restored on the way out: the process
 dies and its window, its geometry and its input grab die with it, which is why the
 tracker's own window can never be left oversized or moved.
 

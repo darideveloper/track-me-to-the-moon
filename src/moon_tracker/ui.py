@@ -1174,6 +1174,10 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     # --- Ultra focus: a disposable process owns the screens through a break ---
     overlay_state: dict = {"proc": None}
+    # Early-death respawns: backoff in ticker seconds (the poll runs every 1s).
+    # ponytail: 3 retries max; a client that dies deterministically every time
+    # still loses the break — the log says (4) per attempt, so it is visible.
+    RETRY_BACKOFF = (2, 4, 8)
 
     def ultra_focus() -> bool:
         """Whether a break takes the screen (config, live-updatable)."""
@@ -1205,8 +1209,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         """Start the screen as its own process, so this window is never touched."""
         if overlay_state["proc"] is not None:
             return
-        if fresh:  # a new break gets its one early-death respawn back
-            overlay_state["respawned"] = False
+        if fresh:  # a new break gets its early-death retries back
+            overlay_state.update({"attempts": 0, "retry_in": 0})
         until = time.time() + pom.remaining()
         print(f"break screen: spawning for {until - time.time():.1f}s", file=sys.stderr, flush=True)
         try:
@@ -1255,6 +1259,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         """End the screen now, however it went."""
         proc = overlay_state["proc"]
         overlay_state["proc"] = None
+        overlay_state["retry_in"] = 0  # no respawn may outlive the break
         _kill_overlay(proc)
 
     def start_focus_now() -> None:
@@ -1278,10 +1283,19 @@ def main(page: ft.Page, data_dir=None) -> None:
         """A screen that has exited means its break is over, whichever way it went.
 
         One exception: a session that ended early (EXIT_EARLY, the client died
-        before the countdown did) is respawned once inside the same break.
+        before the countdown did) is respawned a few times with backoff inside
+        the same break — the deaths cluster in the focus-end load burst, so the
+        retry waits it out instead of dying alongside the first attempt.
         """
         proc = overlay_state["proc"]
-        if proc is None or proc.poll() is None:
+        if proc is None:
+            if overlay_state.get("retry_in"):
+                overlay_state["retry_in"] -= 1
+                if (overlay_state["retry_in"] <= 0
+                        and pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)):
+                    spawn_break_overlay(fresh=False)
+            return
+        if proc.poll() is None:
             return
         code = proc.poll()
         overlay_state["proc"] = None
@@ -1290,9 +1304,11 @@ def main(page: ft.Page, data_dir=None) -> None:
               file=sys.stderr, flush=True)
         _kill_overlay(proc)  # a dead child still holds the pipe we opened
         if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
-            if code == breakwin.EXIT_EARLY and not overlay_state.get("respawned"):
-                overlay_state["respawned"] = True
-                spawn_break_overlay(fresh=False)
+            attempts = overlay_state.get("attempts", 0) + 1
+            overlay_state["attempts"] = attempts
+            if (code == breakwin.EXIT_EARLY and attempts <= len(RETRY_BACKOFF)
+                    and pom.remaining() > 20):
+                overlay_state["retry_in"] = RETRY_BACKOFF[attempts - 1]
                 return
             end_break_now()
 

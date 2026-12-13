@@ -307,7 +307,20 @@ def test_auto_break_off_parks_the_finished_focus_until_a_tap(monkeypatch, tmp_pa
     assert len(app["procs"]) == 1                 # and the screen follows the break
 
 
-# --- an early session death: distinct code, one respawn, then the break ends ---
+# --- an early session death: distinct code, backed-off retries, then it ends ---
+
+def _ticks(app, n):
+    for i in range(n):
+        app["tick"](100 + i)
+
+
+def _start_a_break(app):
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    pom.start_focus()
+    clock.now += pom.focus_sec
+    tick(1)
+    assert len(app["procs"]) >= 1
+
 
 def test_breakwin_knows_a_session_that_ended_before_its_time():
     from moon_tracker import breakwin
@@ -318,60 +331,83 @@ def test_breakwin_knows_a_session_that_ended_before_its_time():
     assert breakwin.EXIT_EARLY not in (breakwin.EXIT_EXPIRED, breakwin.EXIT_USER)
 
 
-def test_an_early_death_respawns_once_inside_the_same_break(monkeypatch, tmp_path):
+def test_an_early_death_respawns_after_backoff_until_the_budget_runs_out(
+        monkeypatch, tmp_path):
     app = _app(monkeypatch, tmp_path)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
-    pom.start_focus()
-    clock.now += pom.focus_sec
-    tick(1)
-    assert len(app["procs"]) == 1
+    pom = app["pom"]
+    _start_a_break(app)
 
     app["procs"][0].code = 4  # the client died before the countdown did
-    tick(2)
+    app["tick"](2)
+    assert len(app["procs"]) == 1                 # backing off, not instant
 
+    _ticks(app, 3)
     assert len(app["procs"]) == 2                 # one fresh screen
     assert pom.phase == pomodoro.SHORT_BREAK      # still the same break
 
-    app["procs"][1].code = 4  # and it dies early too: no loop
-    tick(3)
+    for index in (1, 2, 3):  # every retry dies early too: bounded, then over
+        app["procs"][index].code = 4
+        _ticks(app, 12)  # covers the longest backoff plus slack
 
-    assert len(app["procs"]) == 2
+    assert len(app["procs"]) == 4                 # 1 spawn + 3 respawns, no loop
     assert pom.phase == pomodoro.IDLE             # the break is over (auto-focus off)
 
 
 def test_a_user_exit_never_respawns(monkeypatch, tmp_path):
     app = _app(monkeypatch, tmp_path)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
-    pom.start_focus()
-    clock.now += pom.focus_sec
-    tick(1)
+    pom = app["pom"]
+    _start_a_break(app)
 
     app["procs"][0].code = 3  # End break, pressed on purpose
-    tick(2)
+    app["tick"](2)
 
     assert len(app["procs"]) == 1
     assert pom.phase == pomodoro.IDLE
 
 
+def test_no_retry_once_the_break_is_almost_over(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    pom, clock = app["pom"], app["clock"]
+    _start_a_break(app)
+
+    clock.now += pom.remaining() - 5  # five seconds left: not worth respawning
+    app["procs"][0].code = 4
+    _ticks(app, 5)
+
+    assert len(app["procs"]) == 1
+    assert pom.phase == pomodoro.IDLE
+
+
+def test_ending_the_break_during_backoff_cancels_the_respawn(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    pom = app["pom"]
+    _start_a_break(app)
+
+    app["procs"][0].code = 4
+    app["tick"](2)                               # a respawn is now scheduled
+
+    track = app["home"].controls[1]
+    track.on_click(None)  # tap during the backoff: the break ends for real
+    _ticks(app, 5)
+
+    assert len(app["procs"]) == 1                 # nothing spawns late
+    assert pom.phase == pomodoro.IDLE
+
+
 def test_the_respawn_budget_resets_on_the_next_break(monkeypatch, tmp_path):
     app = _app(monkeypatch, tmp_path)
-    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    pom = app["pom"]
 
-    def drive_a_focus():
-        pom.start_focus()
-        clock.now += pom.focus_sec
-        tick(1)
+    _start_a_break(app)
+    for _ in range(4):  # exhaust break one's budget: 1 spawn + 3 respawns
+        app["procs"][-1].code = 4
+        _ticks(app, 12)
+    assert len(app["procs"]) == 4
+    assert pom.phase == pomodoro.IDLE             # budget spent on break one
 
-    drive_a_focus()
-    app["procs"][0].code = 4
-    tick(2)
-    app["procs"][1].code = 4
-    tick(3)
-    assert len(app["procs"]) == 2                 # budget spent on break one
+    _start_a_break(app)
+    app["procs"][-1].code = 4
+    _ticks(app, 3)
 
-    drive_a_focus()
-    app["procs"][2].code = 4
-    tick(2)
-
-    assert len(app["procs"]) == 4                 # break two may respawn again
+    assert len(app["procs"]) == 6                 # break two may retry again
     assert pom.phase == pomodoro.SHORT_BREAK
