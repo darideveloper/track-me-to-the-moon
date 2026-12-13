@@ -15,6 +15,13 @@ dev-data~/
 *.egg-info/
 node_modules/
 .pytest_cache/
+.ruff_cache/
+
+# Stray ImageMagick PostScript dumps and scratch file at repo root
+/asyncio
+/ft
+/mss
+/temp.md
 
 # ignore by default all hiden folders (like agents folders)
 .*/
