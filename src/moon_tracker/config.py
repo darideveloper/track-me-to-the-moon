@@ -25,6 +25,7 @@ DEFAULTS = {
     "music_enabled": False,
     "music_volume": 0.25,
     "music_dir": "",
+    "always_record": False,
 }
 
 # Keys the music feature used while it was welded to the pomodoro phase.
@@ -50,6 +51,15 @@ def merge(cfg: dict, changes: dict) -> tuple[dict, bool]:
     """
     new = {**cfg, **changes}
     return new, any(cfg.get(k) != v for k, v in changes.items())
+
+
+def forced_record(cfg: dict, backend_policy: bool) -> bool:
+    """Recording is forced when the backend says so or the hidden local key is on.
+
+    The local key can only add: editing config.toml never turns the backend
+    policy off.
+    """
+    return bool(backend_policy or cfg.get("always_record", False))
 
 DATA_DIR_ENV = "MOON_TRACKER_DATA_DIR"
 

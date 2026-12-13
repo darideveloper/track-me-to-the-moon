@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
+
+import psutil
 
 from . import brand, collect, config, idle, presence, shots, store, sync
 
@@ -129,6 +133,57 @@ def _icon(running: bool):
     d = ImageDraw.Draw(img)
     d.ellipse([16, 16, 48, 48], fill="white" if running else "black")
     return img
+
+
+def acquire_instance_lock(ddir) -> Path | None:
+    """One live instance per data dir, via a pid file. None when one holds it."""
+    path = Path(ddir) / "instance.pid"
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                pid = int(path.read_text().strip())
+            except (OSError, ValueError):
+                pid = None
+            if pid and pid != os.getpid() and psutil.pid_exists(pid):
+                return None
+            try:
+                path.unlink()  # stale: its process is gone
+            except OSError:
+                return None
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(str(os.getpid()))
+        return path
+    return None
+
+
+def release_instance_lock(path: Path | None) -> None:
+    try:
+        if path is not None and path.read_text().strip() == str(os.getpid()):
+            path.unlink()
+    except OSError:
+        pass
+
+
+def start_tray(on_show) -> object | None:
+    """Tray icon for the Flet app with one Show item. None when unavailable.
+
+    Show only asks the UI tick to re-open the window, so no widget is ever
+    touched from the tray thread. No Quit: managed recording has no tray exit.
+    """
+    try:
+        import pystray
+
+        icon = pystray.Icon(
+            brand.DISPLAY_NAME, _icon(True), brand.DISPLAY_NAME,
+            pystray.Menu(pystray.MenuItem("Show", lambda *a: on_show())),
+        )
+        threading.Thread(target=icon.run, daemon=True, name="moon-tray").start()
+        return icon
+    except Exception:
+        return None
 
 
 def run_tray(data_dir=None) -> None:
@@ -257,7 +312,14 @@ def main() -> None:
     else:
         from . import ui
 
-        ui.run(ddir)
+        lock = acquire_instance_lock(ddir)
+        if lock is None:
+            print(f"moon-tracker is already running on {ddir}")
+            return
+        try:
+            ui.run(ddir)
+        finally:
+            release_instance_lock(lock)
 
 
 if __name__ == "__main__":

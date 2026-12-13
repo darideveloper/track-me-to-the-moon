@@ -5,6 +5,28 @@ def test_app_id():
     assert de.APP_ID == "moon-tracker"
 
 
+def test_autostart_paths_match_app_id(tmp_path):
+    assert de.autostart_path(tmp_path, "linux").name == "moon-tracker.desktop"
+    assert de.autostart_path(tmp_path, "darwin").name == "com.moon-tracker.plist"
+    assert de.autostart_path(tmp_path, "win32").name == "moon-tracker.cmd"
+
+
+def test_rendered_autostart_runs_the_launcher():
+    assert "run.sh" in de.render_autostart("/repo", "linux")
+    assert "run.sh" in de.render_autostart("/repo", "darwin")
+    assert "run.vbs" in de.render_autostart("/repo", "win32")
+
+
+def test_ensure_autostart_writes_and_removes(tmp_path, monkeypatch):
+    monkeypatch.setattr(de.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert de.ensure_autostart("/repo", True, tmp_path) is True
+    path = de.autostart_path(tmp_path, "linux")
+    assert path.is_file()
+    assert de.ensure_autostart("/repo", False, tmp_path) is True
+    assert not path.exists()
+
+
 def test_platform_icon_names():
     assert de.platform_icon_name("win32") == "moon-icon.ico"
     assert de.platform_icon_name("darwin") == "moon-icon.icns"

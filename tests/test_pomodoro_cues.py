@@ -2,9 +2,10 @@
 import asyncio
 import math
 
+import flet as ft
 import pytest
 
-from moon_tracker import config, pomodoro, ui
+from moon_tracker import config, pomodoro, store, ui
 
 
 class FakePage:
@@ -178,6 +179,29 @@ def test_sound_off_keeps_the_phase_silent(monkeypatch, tmp_path):
     tick(1)
 
     assert app["audio"].cues == []
+
+
+def _open_session(tmp_path):
+    con = store.connect(tmp_path / "data" / "moon-tracker" / "tracker.db")
+    try:
+        row = con.execute("SELECT id FROM sessions WHERE ended_at IS NULL").fetchone()
+        return row[0] if row else None
+    finally:
+        con.close()
+
+
+def test_forced_mode_keeps_the_session_and_the_focus_end_snack(monkeypatch, tmp_path):
+    app = _build(monkeypatch, tmp_path, always_record=True)
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    assert _open_session(tmp_path) is not None  # forced mode records from launch
+
+    pom.start_focus()
+    clock.now += pom.focus_sec
+    tick(1)
+
+    assert pom.phase == pomodoro.SHORT_BREAK  # the break is entered
+    assert _open_session(tmp_path) is not None  # ... and keeps recording
+    assert isinstance(app["page"].snack_bar.content, ft.Row)  # the focus-end look
 
 
 def _pill(app):

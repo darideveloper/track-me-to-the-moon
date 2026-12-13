@@ -1,4 +1,5 @@
 """Isolated data dir (dev-data-dir): flag > env > default precedence."""
+import os
 from pathlib import Path
 
 from moon_tracker import config
@@ -145,3 +146,21 @@ def test_dev_data_gitignored():
     repo = __import__("pathlib").Path(_config.__file__).resolve().parents[2]
     text = (repo / ".gitignore").read_text().splitlines()
     assert "dev-data/" in [ln.strip() for ln in text]
+
+
+def test_a_live_instance_holds_the_data_dir(tmp_path):
+    from moon_tracker import app
+
+    (tmp_path / "instance.pid").write_text(str(os.getppid()))
+    assert app.acquire_instance_lock(tmp_path) is None
+
+
+def test_a_stale_pid_file_is_replaced_and_released(tmp_path):
+    from moon_tracker import app
+
+    (tmp_path / "instance.pid").write_text("9999999")  # above any pid_max
+    lock = app.acquire_instance_lock(tmp_path)
+    assert lock is not None
+    assert lock.read_text() == str(os.getpid())
+    app.release_instance_lock(lock)
+    assert not lock.exists()

@@ -69,6 +69,12 @@ class Poller:
             self._presence["roster"] = res.data.get("roster") or []
             self._presence["ring"] = res.data.get("ring")
             self._presence["error"] = ""
+            policy = res.data.get("policy")
+            if isinstance(policy, dict) and "always_record" in policy:
+                try:
+                    store.set_policy_always_record(self._con, bool(policy["always_record"]))
+                except Exception:
+                    pass  # a cache write never breaks the heartbeat
         else:
             self._presence["online"] = False
             self._presence["error"] = res.error

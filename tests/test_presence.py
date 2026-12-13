@@ -135,6 +135,53 @@ def test_an_answered_call_is_not_read_again(tmp_path):
     con.close()
 
 
+def test_a_policy_in_the_presence_answer_is_cached(tmp_path):
+    con = seeded(tmp_path)
+    post = FakePost([{"ok": True, "roster": [], "ring": None,
+                      "policy": {"always_record": True}}])
+    presence.Poller(con, {"running": True}, post=post).tick()
+    assert store.policy_always_record(con) is True
+    con.close()
+
+
+def test_the_backend_can_turn_the_policy_off(tmp_path):
+    con = seeded(tmp_path)
+    store.set_policy_always_record(con, True)
+    post = FakePost([{"ok": True, "roster": [], "ring": None,
+                      "policy": {"always_record": False}}])
+    presence.Poller(con, {"running": True}, post=post).tick()
+    assert store.policy_always_record(con) is False
+    con.close()
+
+
+def test_an_answer_without_policy_keeps_the_cache(tmp_path):
+    con = seeded(tmp_path)
+    store.set_policy_always_record(con, True)
+    presence.Poller(con, {"running": True}, post=FakePost([{"ok": True}])).tick()
+    assert store.policy_always_record(con) is True
+    con.close()
+
+
+def test_a_failed_poll_keeps_the_cached_policy(tmp_path):
+    con = seeded(tmp_path)
+    store.set_policy_always_record(con, True)
+
+    def failing(path, base, token, payload, emit=None):
+        return api.ObjectResult(ok=False, error="timeout")
+
+    presence.Poller(con, {"running": True}, post=failing).tick()
+    assert store.policy_always_record(con) is True
+    con.close()
+
+
+def test_no_api_base_keeps_the_cached_policy(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    store.set_policy_always_record(con, True)
+    presence.Poller(con, {"running": True}, post=FakePost()).tick()
+    assert store.policy_always_record(con) is True
+    con.close()
+
+
 def test_the_loop_feeds_the_debug_ring(tmp_path):
     con = seeded(tmp_path)
     state = {"running": True}
