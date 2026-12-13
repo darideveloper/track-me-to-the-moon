@@ -61,6 +61,58 @@ def _write_if_changed(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
+def autostart_path(home: Path | None = None, platform: str = sys.platform) -> Path:
+    """The login-autostart file per platform, named after the app id."""
+    home = home or Path.home()
+    if platform == "win32":
+        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+        return (base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+                / f"{APP_ID}.cmd")
+    if platform == "darwin":
+        return home / "Library" / "LaunchAgents" / f"com.{APP_ID}.plist"
+    base = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    return base / "autostart" / f"{APP_ID}.desktop"
+
+
+def render_autostart(root: str | Path, platform: str = sys.platform) -> str:
+    """The autostart file body: the same launcher the user would double-click."""
+    root = Path(root)
+    if platform == "win32":
+        return f'@echo off\nstart "" wscript "{root / "run.vbs"}"\n'
+    if platform == "darwin":
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0"><dict>\n'
+            f'<key>Label</key><string>com.{APP_ID}</string>\n'
+            '<key>ProgramArguments</key><array>'
+            f'<string>/bin/bash</string><string>{root / "run.sh"}</string></array>\n'
+            '<key>RunAtLoad</key><true/>\n'
+            '</dict></plist>\n'
+        )
+    entry = render_entry(str(root / "run.sh"), str(root))
+    return entry.replace("[Desktop Entry]\n",
+                         "[Desktop Entry]\nX-GNOME-Autostart-enabled=true\n")
+
+
+def ensure_autostart(root: str | Path | None = None, on: bool = True,
+                     home: Path | None = None, platform: str = sys.platform) -> bool:
+    """Idempotent login autostart: present while forced, gone when it lifts."""
+    if os.environ.get(OPT_OUT_ENV) == "1":
+        return False
+    try:
+        path = autostart_path(home, platform)
+        if not on:
+            if path.is_file():
+                path.unlink()
+            return True
+        _write_if_changed(path, render_autostart(root or repo_root(), platform).encode())
+        return True
+    except Exception:
+        return False
+
+
 def ensure_installed(root: str | Path | None = None, home: Path | None = None) -> bool:
     """Idempotent user-scope `.desktop` + icon install (Linux). Never raises."""
     if sys.platform != "linux" or os.environ.get(OPT_OUT_ENV) == "1":

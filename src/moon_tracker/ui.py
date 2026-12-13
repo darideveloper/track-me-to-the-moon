@@ -295,6 +295,43 @@ def main(page: ft.Page, data_dir=None) -> None:
         """Whether the pomodoro cycle exists at all (settings, live-updatable)."""
         return bool(cfg.get("pomodoro_clock", True))
 
+    def forced() -> bool:
+        """Managed recording: the backend policy or the hidden local key."""
+        return config.forced_record(cfg, store.policy_always_record(con))
+
+    tray_state: dict = {"show": False, "icon": None}
+
+    def ensure_tray(on: bool):
+        """Start or stop the tray icon; None when no tray is available."""
+        icon = tray_state["icon"]
+        if on and icon is None:
+            try:
+                from . import app
+
+                icon = app.start_tray(lambda: tray_state.update(show=True))
+            except Exception:
+                icon = None
+            tray_state["icon"] = icon
+        elif not on and icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+            tray_state["icon"] = None
+        return tray_state["icon"]
+
+    def hide_to_tray() -> None:
+        """Close hides the window - only when the tray can bring it back."""
+        if page.window is None or ensure_tray(True) is None:
+            return
+        page.window.visible = False
+        page.update()
+
+    def on_window_event(e) -> None:
+        """A forced window close hides to the tray instead of ending the run."""
+        if getattr(e, "type", None) == ft.WindowEventType.CLOSE and forced():
+            hide_to_tray()
+
     metrics = layout_metrics(clock_on())
     con = store.connect(ddir / "tracker.db")
     state = {"running": False, "sid": None, "sync_control": sync.SyncControl()}
@@ -329,6 +366,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             page.window.icon = str(brand.asset_path(desktop_entry.platform_icon_name()))
         except Exception:
             pass  # ponytail: icon is decoration, never break startup
+        page.window.on_event = on_window_event
 
     # --- Night-sky header (always deep navy = brand anchor in both modes) ---
     header_moon = ft.Text(brand.MOON_STOPPED, size=brand.fs(30), color=brand.MOON_WHITE,
@@ -484,6 +522,9 @@ def main(page: ft.Page, data_dir=None) -> None:
         status_dot.bgcolor = tone
         status_text.value = ("Stopped" if view["tone"] == "idle"
                              else f"● {view['status']}")
+        if forced():
+            status_dot.bgcolor = brand.ACCENT_SKY
+            status_text.value = "● Background recording"
         toggle_caption.value = view["caption"]
         toggle_caption.tooltip = view["tooltip"]
         if kind == "focus":
@@ -511,6 +552,9 @@ def main(page: ft.Page, data_dir=None) -> None:
         sync_btn.bgcolor = brand.ACCENT_SKY if enabled else ft.Colors.GREY_700
 
     def on_toggle_sync(_=None) -> None:
+        if forced():
+            _snack(page, "Sync is managed by your team.")
+            return
         control = state["sync_control"]
         control.set_enabled(not control.is_enabled())
         refresh_sync_control()
@@ -646,7 +690,35 @@ def main(page: ft.Page, data_dir=None) -> None:
             token_field.value = ""
             token_field.disabled = False
             token_change_btn.visible = False
+        if forced():
+            base_field.disabled = user_field.disabled = token_field.disabled = True
+            token_change_btn.visible = False
+        else:
+            base_field.disabled = user_field.disabled = False
         settings_msg.value = ""
+
+    forced_state: dict = {"on": None}
+
+    def refresh_forced() -> None:
+        """Apply a policy change live: locks, auto-start, status line."""
+        on = forced()
+        if on == forced_state["on"]:
+            return
+        forced_state["on"] = on
+        sync_btn.visible = not on
+        if page.window is not None:
+            # The native close is only intercepted where the tray can return:
+            # pystray needs the main thread on macOS, which Flet holds.
+            page.window.prevent_close = on and sys.platform != "darwin"
+            if not on and not page.window.visible:
+                page.window.visible = True
+        ensure_tray(on)
+        if not dev:
+            desktop_entry.ensure_autostart(on=on)
+        refresh_settings()
+        if on and not state["running"]:
+            on_start()  # a policy that turns on mid-run starts recording too
+        refresh_clock()
 
     def show(view) -> None:
         """Exactly one view visible, so a new screen can never leave two open."""
@@ -1364,7 +1436,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     def on_start(_=None) -> None:
         if state["running"]:
             return
-        if store.validate_settings(current_settings()):
+        if not forced() and store.validate_settings(current_settings()):
             status_text.value = "Set up settings first (⚙)"
             show_settings()
             return
@@ -1377,11 +1449,10 @@ def main(page: ft.Page, data_dir=None) -> None:
         set_ui(True)
         refresh_history()
 
-    def on_stop(_=None) -> None:
+    def _end_session() -> None:
+        """Close the open session. Internal exits only - the policy does not veto them."""
         if not state["running"]:
             return
-        if pom.phase == pomodoro.FOCUS:
-            pom.stop()  # manual Land aborts the focus; expiry already left idle
         try:
             store.end_session(con, state["sid"], _now())
         except Exception:
@@ -1389,6 +1460,16 @@ def main(page: ft.Page, data_dir=None) -> None:
         state["running"] = False
         set_ui(False)
         refresh_history()
+
+    def on_stop(_=None) -> None:
+        if not state["running"]:
+            return
+        if forced():
+            _snack(page, "Recording is managed by your team.")
+            return
+        if pom.phase == pomodoro.FOCUS:
+            pom.stop()  # manual Land aborts the focus; expiry already left idle
+        _end_session()
 
     def on_toggle(_=None) -> None:
         if state["running"]:
@@ -1413,6 +1494,12 @@ def main(page: ft.Page, data_dir=None) -> None:
         # page.run_task). Raw threads + page.update() queue/delay updates.
         if closing.is_set():
             return
+        refresh_forced()
+        if tray_state["show"]:
+            tray_state["show"] = False
+            if page.window is not None:
+                page.window.visible = True
+                page.update()
         text = format_hms(store.worked_seconds_today(con))
         if text != timer_label.value:  # idle ticks: one cheap query, no repaint
             timer_label.value = text
@@ -1424,7 +1511,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                         "Focus done — take a break", force=True)
             if cfg.get("pomodoro_sound", True):
                 audio.play(sound.CUE_FOCUS)
-            on_stop()  # closing the session is what keeps break time out of reports
+            if not forced():
+                on_stop()  # closing the session is what keeps break time out of reports
         elif event == pomodoro.BREAK_DONE:
             _snack(page, "Break over — start the next focus", icon=ft.Icons.PLAY_ARROW)
             notify.send(con, "pomodoro", brand.DISPLAY_NAME,
@@ -1471,7 +1559,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                 ticker_task.cancel()
             except Exception:
                 pass
-        on_stop()
+        _end_session()
         audio.stop_ring()
         audio.stop()
         stop.set()
@@ -1635,6 +1723,7 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     page.on_resize = lambda e: apply_layout(e.height)
 
+    refresh_forced()
     refresh_clock()
     refresh_sync_control()
     refresh_hint()

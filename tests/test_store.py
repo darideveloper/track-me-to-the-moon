@@ -104,6 +104,23 @@ def test_settings_unknown_key_rejected(tmp_path):
     con.close()
 
 
+def test_policy_cache_roundtrip(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    assert store.policy_always_record(con) is False
+    store.set_policy_always_record(con, True)
+    assert store.policy_always_record(con) is True
+    store.set_policy_always_record(con, False)
+    assert store.policy_always_record(con) is False
+    con.close()
+
+
+def test_policy_cache_stays_out_of_the_settings_snapshot(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    store.set_policy_always_record(con, True)
+    assert "policy_always_record" not in store.get_settings_dict(con)
+    con.close()
+
+
 def test_validate_settings(tmp_path):
     assert store.validate_settings(
         {"api_base": "https://api.example.com", "api_token": "s", "user_id": "e"}) == {}

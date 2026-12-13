@@ -271,7 +271,7 @@ def mark_screenshot_uploaded(con: sqlite3.Connection, sid: int) -> None:
 
 
 def _is_internal_key(key: str) -> bool:
-    return key.startswith("last_notify_")
+    return key.startswith("last_notify_") or key.startswith("policy_")
 
 
 def get_setting(con: sqlite3.Connection, key: str) -> str:
@@ -296,6 +296,21 @@ def set_setting(con: sqlite3.Connection, key: str, value: str) -> None:
 
 def get_settings_dict(con: sqlite3.Connection) -> dict:
     return {k: get_setting(con, k) for k in sorted(SETTINGS_KEYS)}
+
+
+POLICY_ALWAYS_RECORD = "policy_always_record"
+
+
+def policy_always_record(con: sqlite3.Connection) -> bool:
+    """Last backend policy: record always. False until one arrives."""
+    try:
+        return get_setting(con, POLICY_ALWAYS_RECORD) == "1"
+    except Exception:
+        return False
+
+
+def set_policy_always_record(con: sqlite3.Connection, value: bool) -> None:
+    set_setting(con, POLICY_ALWAYS_RECORD, "1" if value else "0")
 
 
 def validate_settings(s: dict) -> dict[str, str]:

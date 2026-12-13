@@ -74,3 +74,23 @@ def test_load_migrates_the_old_music_keys(monkeypatch, tmp_path):
     assert loaded["music_enabled"] is True
     assert loaded["music_volume"] == 0.4
     assert loaded["music_dir"] == str(tmp_path)  # the file becomes its folder
+
+
+def test_always_record_is_hidden_and_off_by_default():
+    assert config.DEFAULTS["always_record"] is False
+
+
+def test_always_record_survives_a_save_round_trip(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    cfg = dict(config.DEFAULTS)
+    cfg["always_record"] = True
+
+    config.save(cfg)
+
+    assert config.load()["always_record"] is True
+
+
+def test_the_file_can_only_add_to_the_backend_policy():
+    assert config.forced_record({"always_record": False}, True) is True
+    assert config.forced_record({"always_record": True}, False) is True
+    assert config.forced_record({}, False) is False
