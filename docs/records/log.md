@@ -29,3 +29,6 @@ Decided: docs/decisions/0005-break-screen-process.md
 
 ## break-screen-respawn — 2026-12-13
 Shipped: a break screen whose client dies at startup (GL resize race) exits (4) instead of masquerading as a finished break, and the tracker respawns it up to 3 times with 2/4/8 s backoff inside the same break — `64bda68`+`3ab8ba5` on main, 216 tests green, self-review changes-requested on the first single-retry version then fixed; a race-hit recovery is unit-proven, not yet live-proven.
+
+## break-screen-natural-expiry — 2026-12-13
+Shipped: break screens now open on every break — spawn state clears when a break ends naturally (long break included), a skipped spawn logs instead of vanishing, and user exits name their source (button/Esc/orphan) — `915f1c3` on main, 38 break/pomodoro tests green plus a 4-cycle drive, self-review pass · local — prod unproven; p5 manual-confirmed by you with live log labels, no screenshot.
