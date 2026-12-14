@@ -1304,9 +1304,13 @@ def main(page: ft.Page, data_dir=None) -> None:
         follow one per tick so their Flet clients don't collide at startup.
         """
         if overlay_state["rects"]:
+            print("break screen: spawn skipped (screens already up)",
+                  file=sys.stderr, flush=True)
             return  # this break already has its screens (or its stagger pending)
         geom = focuslock.overlay_geometry()
         if geom is None:
+            print("break screen: spawn skipped (no monitor geometry)",
+                  file=sys.stderr, flush=True)
             return
         if fresh:  # a new break gets its early-death retries back
             overlay_state.update({"attempts": {}, "retry": {}})
@@ -1571,6 +1575,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                     spawn_break_overlay()
             elif advance["start_focus"]:
                 start_focus_now()
+            if event == pomodoro.BREAK_DONE:
+                stop_break_overlay()  # natural end: clear spawn state for the next break
         poll_break_overlay()
         if event or pom.phase != pomodoro.IDLE:
             refresh_clock()

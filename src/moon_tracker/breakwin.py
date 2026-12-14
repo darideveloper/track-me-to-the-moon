@@ -92,6 +92,7 @@ def _watch_parent() -> None:
     except Exception:
         pass
     finally:
+        print("break screen: ending (tracker went away)", file=sys.stderr, flush=True)
         _cleanup_client()
         os._exit(EXIT_USER)
 
@@ -127,7 +128,8 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
                  ft.Text(next_line(focus_sec, index, every), size=brand.fs(14),
                          color=brand.DARK_MUTED),
                  ft.Container(height=brand.px(24)),
-                 ft.FilledButton("End break", on_click=lambda _e: quit_screen(EXIT_USER)),
+                 ft.FilledButton("End break",
+                                  on_click=lambda _e: quit_screen(EXIT_USER, "End break button")),
                  ft.Text("Hold Esc 3 s to end the break", size=brand.fs(12),
                          color=brand.DARK_MUTED)],
                 spacing=brand.px(10), tight=True,
@@ -135,6 +137,7 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
         )
 
         if not rect.get("width") or not rect.get("height"):
+            print("break screen: ending (no screen rect to own)", file=sys.stderr, flush=True)
             os._exit(EXIT_USER)  # no screen to own
         # Undecorate BEFORE the resize, while the window is still at its start
         # size: changing the frame decorations after the resize makes the WM
@@ -172,13 +175,15 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
 
         handle = focuslock.own_window()
 
-        def quit_screen(code: int) -> None:
+        def quit_screen(code: int, reason: str = "") -> None:
             """Release the grab, then take the Flet client down with us.
 
             The client runs in its own session, so it does not die with this process:
             left alone its fullscreen window stays on screen with nothing behind it.
             Its window is the only handle we have on it.
             """
+            if reason:
+                print(f"break screen: ending ({reason})", file=sys.stderr, flush=True)
             _cleanup_client(handle)
             os._exit(code)
 
@@ -196,7 +201,7 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
                 # child's window; keys never reach Flutter, so Esc is read here.
                 if focuslock.lock(handle):
                     focuslock.watch_escape(focuslock.grab_display(),
-                                           lambda: quit_screen(EXIT_USER))
+                                           lambda: quit_screen(EXIT_USER, "Esc hold 3 s"))
                 else:
                     print("break screen: input lock unavailable on this display",
                           file=sys.stderr, flush=True)
@@ -214,7 +219,7 @@ async def _tick(page: ft.Page, clock: ft.Text, until: float, quit_screen) -> Non
         except Exception:
             pass
         if remaining_sec(until, time.time()) <= 0:
-            quit_screen(EXIT_EXPIRED)
+            quit_screen(EXIT_EXPIRED, "countdown ended")
         await asyncio.sleep(0.25)
 
 

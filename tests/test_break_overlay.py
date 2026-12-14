@@ -355,6 +355,29 @@ def test_a_finished_focus_spawns_one_break_screen(monkeypatch, tmp_path):
     assert len(app["procs"]) == 1
 
 
+def test_a_second_break_spawns_after_the_first_expires_on_its_own(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+
+    pom.start_focus()
+    clock.now += pom.focus_sec
+    tick(1)
+    assert len(app["procs"]) == 1
+    assert pom.phase == pomodoro.SHORT_BREAK
+
+    app["procs"][0].code = 0  # the screen reached its own countdown end
+    clock.now += pom.short_break_sec
+    tick(2)  # the break expires on its own: BREAK_DONE, phase idle
+    assert pom.phase == pomodoro.IDLE
+
+    pom.start_focus()  # a manual Launch: phase is idle, so nothing stops the screen
+    clock.now += pom.focus_sec
+    tick(3)
+
+    assert pom.phase == pomodoro.SHORT_BREAK
+    assert len(app["procs"]) == 2  # the next break gets its screen too
+
+
 def test_the_screen_going_away_ends_the_break(monkeypatch, tmp_path):
     app = _app(monkeypatch, tmp_path, pomodoro_auto_focus=True)
     pom, clock, tick = app["pom"], app["clock"], app["tick"]
