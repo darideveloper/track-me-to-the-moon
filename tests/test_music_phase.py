@@ -98,7 +98,7 @@ def _build(monkeypatch, tmp_path, **cfg_overrides):
     home = page.added[0]
     return {"tick": captured["tick"], "pom": poms[0], "audio": audio,
             "clock": clock, "page": page, "home": home,
-            "pill": home.controls[1], "line": home.controls[0].content.controls[2]}
+            "pill": home.controls[1], "line": home.controls[0].content.controls[2].controls[1]}
 
 
 def _caption(app):

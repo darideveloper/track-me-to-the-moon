@@ -213,7 +213,7 @@ def _pill(app):
 
 def _line(app):
     """The countdown line inside the header."""
-    return app["home"].controls[0].content.controls[2]
+    return app["home"].controls[0].content.controls[2].controls[1]
 
 
 def test_land_from_a_focus_stops_the_line_and_the_music(monkeypatch, tmp_path):
@@ -254,7 +254,7 @@ def _knob(app):
 
 def _header_moon(app):
     """The moon in the header hero: the same glyph language as the pill knob."""
-    return app["home"].controls[0].content.controls[1].controls[0]
+    return app["home"].controls[0].content.controls[1].controls[1]
 
 
 def test_pill_starts_the_cycle_when_the_clock_is_on(monkeypatch, tmp_path):

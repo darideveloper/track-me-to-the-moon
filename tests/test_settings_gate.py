@@ -48,7 +48,7 @@ class Recorder:
 
 def _walk(control):
     yield control
-    for attr in ("controls", "content"):
+    for attr in ("controls", "content", "items"):
         value = getattr(control, attr, None)
         if isinstance(value, (list, tuple)):
             for child in value:
@@ -210,10 +210,9 @@ def _track(page):
 
 def _sync_button(page):
     for control in _walk(page.added[0]):
-        if (isinstance(control, ft.Container) and isinstance(control.content, ft.Text)
-                and control.content.value == "Sync on"):
+        if isinstance(control, ft.PopupMenuItem) and control.icon == ft.Icons.SYNC:
             return control
-    raise AssertionError("no sync button on home")
+    raise AssertionError("no sync item on home")
 
 
 def _home_texts(page):
@@ -261,7 +260,7 @@ def test_forced_mode_locks_the_api_fields(monkeypatch, tmp_path):
 
 def test_forced_mode_shows_background_recording(monkeypatch, tmp_path):
     page, _ = _build(monkeypatch, tmp_path, clock=True, always_record=True)
-    assert "● Bg Recording" in _home_texts(page)
+    assert "Bg Recording" in _home_texts(page)
 
 
 def test_normal_mode_keeps_every_control(monkeypatch, tmp_path):
@@ -269,4 +268,4 @@ def test_normal_mode_keeps_every_control(monkeypatch, tmp_path):
     assert _session_open(tmp_path) == 0
     assert _sync_button(page).visible is True
     assert _by_label(page, "API base URL").disabled is False
-    assert "● Bg Recording" not in _home_texts(page)
+    assert "Bg Recording" not in _home_texts(page)

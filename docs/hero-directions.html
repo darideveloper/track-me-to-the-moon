@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hero / clock face: four directions</title>
+<style>
+  :root{
+    --bg:#0B0B10;
+    --panel:#101016;
+    --stage:#08080C;
+    --night:#14141C;
+    --surface:#1A1A20;
+    --text:#F5F5F4;
+    --muted:#A1A1AA;
+    --dim:#8A8A93;
+    --line:rgba(245,245,244,.09);
+    --sky:#7DD3FC;
+    --amber:#FBBF24;
+    --moon:#E8E6DF;
+    --moon-dark:#1c1c26;
+    --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  }
+
+  body[data-state="idle"]{ --state-color:#55555f; --ring:#3a3a46; --p:0;  --lit:12;  --moonc:var(--moon); }
+  body[data-state="focus"]{ --state-color:var(--sky); --ring:var(--sky); --p:40; --lit:42;  --moonc:var(--moon); }
+  body[data-state="break"]{ --state-color:var(--amber); --ring:var(--amber); --p:30; --lit:100; --moonc:var(--amber); }
+
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg);color:var(--text);
+    font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+  }
+  .topbar{position:sticky;top:0;z-index:9;background:var(--bg);border-bottom:1px solid var(--line)}
+  .top{max-width:1180px;margin:0 auto;padding:18px 28px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+  h1{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+  .sub{font-size:12.5px;color:var(--muted);margin:0;line-height:1.5;max-width:58ch}
+  .switch{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+  .switch button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:7px 14px;border-radius:999px;cursor:pointer;transition:background .18s,color .18s}
+  .switch button[aria-pressed="true"]{background:var(--sky);color:#08111a;font-weight:600}
+  .switch button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+
+  main{max-width:1180px;margin:0 auto;padding:28px 28px 80px}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:16px}
+  .card-head{display:flex;flex-direction:column;gap:6px}
+  .card h2{font-size:15px;font-weight:600;margin:0;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+  .tag{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:2px 7px}
+  .lede{font-size:13px;line-height:1.55;color:var(--muted);margin:0}
+  .stage{background:var(--stage);border-radius:14px;padding:18px;display:flex;justify-content:center}
+  .foot{font-size:12px;line-height:1.55;color:var(--dim);margin:0}
+  .foot b{color:var(--muted);font-weight:500}
+
+  .frame{width:340px;max-width:100%}
+  .hero{background:var(--night);border-radius:16px;padding:12px;display:flex;flex-direction:column}
+  .clock{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--moon);font-weight:700;letter-spacing:-.01em}
+  .today{font-size:11px;color:var(--dim);letter-spacing:.02em}
+  .pom{font-family:var(--mono);font-size:12px;color:var(--dim);transition:color .25s}
+  body[data-state="focus"] .pom{color:var(--sky)}
+  body[data-state="break"] .pom{color:var(--amber)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--state-color);display:inline-block;flex:none;transition:background .25s}
+  .status{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+
+  /* eclipse toggle, shared */
+  .toggle{position:relative;height:34px;border:1px solid var(--line);border-radius:999px;background:#0F0F15;margin-top:10px;display:flex;align-items:center;justify-content:center;padding:3px}
+  .toggle .knob{position:absolute;left:3px;top:3px;width:28px;height:28px;border-radius:50%;background:var(--state-color);transition:left .3s cubic-bezier(.2,.8,.2,1),background .3s}
+  body[data-state="focus"] .toggle .knob,
+  body[data-state="break"] .toggle .knob{left:calc(100% - 31px)}
+  .toggle .cap{font-size:11px;color:var(--muted);transition:color .2s}
+
+  /* ---- 1. Instrument ---- */
+  .inst-top{display:flex;justify-content:space-between;align-items:center;padding:2px 2px 0}
+  .ghost{font-size:16px;line-height:1;color:var(--dim)}
+  .dial{position:relative;width:212px;height:212px;margin:2px auto;display:flex;align-items:center;justify-content:center}
+  .dial .ring{position:absolute;inset:0;border-radius:50%;
+    background:conic-gradient(var(--ring) calc(var(--p) * 1%),rgba(255,255,255,.07) 0);
+    -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 7px));
+            mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 7px));
+    transition:background .3s}
+  .dial-center{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px}
+  .dial-center .clock{font-size:26px}
+  .dial-center .pom{font-size:12px;margin-top:2px}
+
+  /* ---- 2. Quiet sheet ---- */
+  .qs{padding:14px 14px 12px;display:flex;flex-direction:column;gap:13px}
+  .qs-top{display:flex;justify-content:space-between;align-items:center}
+  .qs-name{font-size:11px;color:var(--dim);letter-spacing:.01em}
+  .qs-line{display:flex;align-items:baseline;gap:9px}
+  .qs-line .clock{font-size:38px;letter-spacing:-.025em;line-height:1}
+  .qs-line .pom{margin-left:auto;font-size:12px}
+  .rule{height:1px;background:var(--line);position:relative;overflow:hidden}
+  .rule::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--sky),transparent);opacity:0;transform:scaleX(.35);transform-origin:center}
+  body[data-state="focus"] .rule::after{opacity:.9;animation:breathe 2.8s ease-in-out infinite}
+  @keyframes breathe{0%,100%{transform:scaleX(.35);opacity:.35}50%{transform:scaleX(1);opacity:.9}}
+  .qs-hist{display:flex;flex-direction:column;gap:7px}
+  .hist-label{font-size:11px;color:var(--muted)}
+  .hist-row{display:flex;justify-content:space-between;font-size:12px}
+  .hist-row .range{font-family:var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
+  .qs-actions{display:flex;justify-content:flex-end;align-items:center;gap:9px;font-size:11px;color:var(--dim)}
+  .qs-actions .k{font-size:15px;line-height:1}
+  .dim{color:var(--dim)}
+
+  /* ---- 3. Horizon ---- */
+  .hz-top{display:flex;justify-content:space-between;align-items:baseline;padding:2px 2px 0}
+  .hz-top .clock{font-size:24px}
+  .track{position:relative;height:56px;border-radius:12px;background:var(--surface);overflow:hidden;margin-top:8px;padding:8px}
+  .track .fill{position:absolute;left:0;top:0;bottom:0;width:100%;transform:scaleX(calc(var(--p) / 100));transform-origin:left;background:color-mix(in srgb,var(--ring) 15%,transparent);transition:transform .3s,background .3s}
+  .track .ticks{position:absolute;inset:0;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 10%);opacity:.55}
+  .track .horizon{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line)}
+  .track .rider{position:absolute;left:calc(var(--p) * 1%);top:calc(50% - 24px);width:16px;height:16px;border-radius:50%;transform:translateX(-50%);background:var(--moon);box-shadow:0 2px 6px rgba(0,0,0,.45);transition:left .3s,top .3s,background .3s}
+  body[data-state="break"] .track .rider{top:calc(50% + 8px);background:var(--amber);box-shadow:0 2px 6px rgba(0,0,0,.45)}
+  .track .pom{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;background:var(--surface);padding:2px 4px}
+  .hz-legend{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);padding:7px 2px 0}
+  .hz-legend .on{color:var(--muted)}
+
+  /* ---- 4. Lunar face ---- */
+  .lunar{align-items:center;text-align:center;gap:8px;padding:16px 12px}
+  .lunar .clock{font-size:30px}
+  .moon-disc{width:74px;height:74px;border-radius:50%;margin:2px 0;
+    background:linear-gradient(90deg,var(--moonc) 0 calc(var(--lit) * 1%),var(--moon-dark) calc(var(--lit) * 1%) 100%);
+    box-shadow:inset -10px -8px 18px rgba(0,0,0,.55),0 0 26px rgba(232,230,223,.1);
+    transition:background .3s}
+  .lunar .pom{font-size:12px}
+
+  /* ---- quick wins compare ---- */
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px}
+  .compare .card{gap:12px}
+  .cmp-before{justify-content:center;gap:5px;padding:12px}
+  .b-top{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+  .b-ico{letter-spacing:3px;font-size:12px}
+  .b-stars{color:#3A3A4A;font-size:11px;letter-spacing:2px}
+  .b-row{display:flex;align-items:center;justify-content:center;gap:8px}
+  .b-moon{font-size:23px;line-height:1}
+  .b-moon::before{content:"\1F318"}
+  body[data-state="focus"] .b-moon::before{content:"\1F315"}
+  body[data-state="break"] .b-moon::before{content:"\1F316"}
+  .b-time{font-family:var(--mono);font-size:20px;font-weight:700;color:var(--moon);font-variant-numeric:tabular-nums}
+  .b-status{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+  .b-chip{text-align:center;font-family:var(--mono);font-size:12px;color:var(--dim)}
+  .b-sync{text-align:center;font-size:11px;color:var(--dim)}
+
+  .cmp-after{gap:9px;padding:14px}
+  .a-top{display:flex;justify-content:space-between;align-items:center}
+  .a-name{font-size:11px;color:var(--dim);letter-spacing:.09em;text-transform:uppercase}
+  .a-actions{font-size:16px;line-height:1;color:var(--dim)}
+  .a-row{display:flex;align-items:flex-end;gap:8px}
+  .a-time{font-family:var(--mono);font-size:34px;font-weight:700;letter-spacing:-.025em;color:var(--moon);font-variant-numeric:tabular-nums;line-height:1}
+  .a-moon{font-size:14px;line-height:1;padding-bottom:3px}
+  .a-moon::before{content:"\1F318"}
+  body[data-state="focus"] .a-moon::before{content:"\1F315"}
+  body[data-state="break"] .a-moon::before{content:"\1F316"}
+  .a-sub{display:flex;align-items:baseline;justify-content:space-between}
+  .a-sub .pom{font-size:12px}
+
+  .changes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+  .changes li{font-size:12px;line-height:1.5;color:var(--muted);display:flex;gap:8px}
+  .changes li::before{content:"";flex:none;width:4px;height:4px;border-radius:50%;background:var(--sky);margin-top:6px}
+
+  .section-head{margin:40px 0 0;display:flex;align-items:baseline;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  .section-head h2{font-size:15px;margin:0}
+  .section-head p{margin:0;font-size:12.5px;color:var(--muted);max-width:60ch;line-height:1.5}
+
+  .verdict{margin-top:40px;border:1px solid var(--line);border-radius:16px;padding:20px;background:var(--panel);display:flex;gap:16px;align-items:flex-start}
+  .verdict .mark{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--sky);flex:none;padding-top:2px}
+  .verdict p{margin:0;font-size:13px;line-height:1.6;color:var(--muted)}
+  .verdict b{color:var(--text);font-weight:500}
+
+  @media (max-width:860px){
+    .grid,.compare{grid-template-columns:1fr}
+    main{padding:24px 18px 60px}
+    .top{padding:16px 18px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body data-state="focus">
+
+<div class="topbar">
+  <div class="top">
+    <div>
+      <h1>Hero / clock face: four directions</h1>
+      <p class="sub">Shown at 1.0 scale; the live window renders this at 0.75. Switch state to see how each one carries idle, focus and break.</p>
+    </div>
+    <div class="switch" role="group" aria-label="Preview state">
+      <button type="button" data-set="idle">Idle</button>
+      <button type="button" data-set="focus" aria-pressed="true">Recording</button>
+      <button type="button" data-set="break">Break</button>
+    </div>
+  </div>
+</div>
+
+<main>
+  <section class="grid">
+
+    <article class="card">
+      <div class="card-head">
+        <h2>The Instrument <span class="tag">replaces the stack</span></h2>
+        <p class="lede">One focal instrument. The pomodoro becomes the ring around the clock, today’s total sits at the centre, and chrome collapses to a sync dot plus one overflow.</p>
+      </div>
+      <div class="stage">
+        <div class="frame">
+          <div class="hero">
+            <div class="inst-top"><span class="dot"></span><span class="ghost">⌄</span></div>
+            <div class="dial">
+              <div class="ring"></div>
+              <div class="dial-center">
+                <div class="clock">02:47:13</div>
+                <div class="today">today</div>
+                <div class="pom js-pom">Focus 18:12</div>
+              </div>
+            </div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+      <p class="foot"><b>Fixes:</b> hierarchy, six-way status repetition, two-clock confusion. <b>Cost:</b> highest: Stack + rings, must stay legible at the 255px minimum.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h2>The Quiet Sheet <span class="tag">cheapest, strongest craft</span></h2>
+        <p class="lede">Delete the card, stars and chip. The time is the only display-scale element; a hairline breathes while recording; the pomodoro rides the same baseline. Chrome hides behind one overflow.</p>
+      </div>
+      <div class="stage">
+        <div class="frame">
+          <div class="qs">
+            <div class="qs-top"><span class="qs-name">Track Me to the Moon</span><span class="dot"></span></div>
+            <div class="qs-line">
+              <span class="clock">02:47:13</span>
+              <span class="today">today</span>
+              <span class="pom js-pom">Focus 18:12</span>
+            </div>
+            <div class="rule"></div>
+            <div class="qs-hist">
+              <div class="hist-label">Last tracked</div>
+              <div class="hist-row"><span class="range">14:02 → 15:11</span><span class="dim">1h 9m</span></div>
+              <div class="hist-row"><span class="range">13:20 → 13:52</span><span class="dim">32m</span></div>
+            </div>
+            <div class="qs-actions"><span class="k">⌄</span><span>settings · debug · team</span></div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+      <p class="foot"><b>Fixes:</b> crowding, box-on-box, redundancy, size hierarchy. <b>Cost:</b> low: layout and type only; the eclipse toggle and history stay as they are.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h2>The Horizon <span class="tag">one axis, one motion</span></h2>
+        <p class="lede">Stop stacking two clocks. The pomodoro is a segmented track and the moon climbs it as focus elapses, dropping below the horizon on a break. Today’s total becomes an honest small label.</p>
+      </div>
+      <div class="stage">
+        <div class="frame">
+          <div class="hero">
+            <div class="hz-top">
+              <div><span class="clock">02:47:13</span> <span class="today">today</span></div>
+              <span class="dot"></span>
+            </div>
+            <div class="track">
+              <div class="fill"></div>
+              <div class="ticks"></div>
+              <div class="horizon"></div>
+              <div class="rider"></div>
+              <span class="pom js-pom">Focus 18:12</span>
+            </div>
+            <div class="hz-legend"><span class="on">focus</span><span>break</span><span>focus</span></div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+      <p class="foot"><b>Fixes:</b> the two-clock problem and gives the app a signature moment. <b>Cost:</b> medium: the moon ride is the one authored animation, so the phase pulse stops being the only flourish.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h2>The Lunar Face <span class="tag">variant of 1</span></h2>
+        <p class="lede">Replace the emoji with a drawn disc whose terminator is the progress. The state lives in the moon itself instead of in six labels, and the hero finally looks like the brand, not near it.</p>
+      </div>
+      <div class="stage">
+        <div class="frame">
+          <div class="hero lunar">
+            <div class="clock">02:47:13</div>
+            <div class="moon-disc"></div>
+            <div class="pom js-pom">Focus 18:12</div>
+            <div class="status"><span class="dot"></span><span class="js-status">Recording</span></div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+      <p class="foot"><b>Fixes:</b> unicode-as-icon on the hero, and gives the state a physical expression. <b>Cost:</b> medium: one CSS/SVG disc; folds into the Instrument if you take both.</p>
+    </article>
+
+  </section>
+
+  <div class="section-head">
+    <h2>Quick wins: same layout, ten fixes</h2>
+    <p>The current hero next to the same structure with hierarchy, redundancy and state colour corrected. This is the no-rework option.</p>
+  </div>
+
+  <section class="compare">
+    <article class="card">
+      <div class="card-head"><h2>Now</h2><p class="lede">Six actions, stars, two captions, a chip and a sync line fight the clock.</p></div>
+      <div class="stage">
+        <div class="frame">
+          <div class="hero cmp-before">
+            <div class="b-top"><span class="b-ico">⚙ 🐛 👥</span><span class="b-stars">✦ · ✦ · ✦</span><span class="b-ico">▣ 🔓 🌙</span></div>
+            <div class="b-row"><span class="b-moon"></span><span class="b-time">02:47:13</span><span class="b-status"><span class="dot"></span><span class="js-status">Recording</span></span></div>
+            <div class="b-chip js-pom">Focus 18:12</div>
+            <div class="b-sync">🌕 synced</div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head"><h2>Refined</h2><p class="lede">The card survives; the clock wins. One status, one overflow, sync as a dot.</p></div>
+      <div class="stage">
+        <div class="frame">
+          <div class="hero cmp-after">
+            <div class="a-top"><span class="a-name">Track Me to the Moon</span><span class="a-actions">⋯</span></div>
+            <div class="a-row"><span class="a-time">02:47:13</span><span class="a-moon"></span></div>
+            <div class="a-sub"><span class="today">today</span><span class="pom js-pom">Focus 18:12</span></div>
+            <div class="status"><span class="dot"></span><span class="js-status">Recording</span></div>
+          </div>
+          <div class="toggle"><span class="knob"></span><span class="cap js-cap">Tap to Land</span></div>
+        </div>
+      </div>
+      <ul class="changes">
+        <li>Time 34px, moon 14px: the hierarchy is the clock.</li>
+        <li>Stars gone; one overflow instead of six icon buttons.</li>
+        <li>Status in one place; sync is a dot, shown on failure only.</li>
+        <li>Pomodoro on the time’s baseline, not in a chip.</li>
+        <li>Sky = focus, amber = break, neutral = synced.</li>
+        <li>Tabular numerals, type floor raised from 9px.</li>
+      </ul>
+    </article>
+  </section>
+
+  <div class="verdict">
+    <span class="mark">Verdict</span>
+    <p><b>The Quiet Sheet plus the quick wins</b> has the best effort-to-result ratio: it fixes the inverted hierarchy and the six-way status repetition without rewriting the eclipse toggle or the history list. Take <b>The Horizon</b> instead if you want the moon to carry the app’s identity; take <b>The Instrument</b> if the clock should be a single physical object and you can afford the rebuild.</p>
+  </div>
+</main>
+
+<script>
+  const copy = {
+    idle:  { pom: "▸ Focus 25:00", status: "Stopped",  cap: "Tap to Launch" },
+    focus: { pom: "Focus 18:12",   status: "Recording", cap: "Tap to Land" },
+    break: { pom: "Break 04:31",   status: "On break",  cap: "Tap to end break" }
+  };
+  const buttons = [...document.querySelectorAll(".switch button")];
+
+  function setState(state) {
+    document.body.dataset.state = state;
+    document.querySelectorAll(".js-pom").forEach(el => el.textContent = copy[state].pom);
+    document.querySelectorAll(".js-status").forEach(el => el.textContent = copy[state].status);
+    document.querySelectorAll(".js-cap").forEach(el => el.textContent = copy[state].cap);
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.set === state)));
+  }
+
+  buttons.forEach(b => b.addEventListener("click", () => setState(b.dataset.set)));
+  setState("focus");
+</script>
+</body>
+</html>

@@ -368,77 +368,66 @@ def main(page: ft.Page, data_dir=None) -> None:
             pass  # ponytail: icon is decoration, never break startup
         page.window.on_event = on_window_event
 
-    # --- Night-sky header (always deep navy = brand anchor in both modes) ---
-    header_moon = ft.Text(brand.MOON_STOPPED, size=brand.fs(30), color=brand.MOON_WHITE,
+    # --- Quiet sheet: the clock is the hero; chrome lives in one menu ---
+    header_moon = ft.Text(brand.MOON_STOPPED, size=brand.fs(18), color=brand.MOON_WHITE,
                           text_align=ft.TextAlign.CENTER)
-    stars = ft.Text("✦   ·   ✦   ·   ✦", size=brand.fs(10), color=brand.NIGHT_STAR,
-                    text_align=ft.TextAlign.CENTER)
     timer_label = ft.Text(format_hms(store.worked_seconds_today(con)),
-                          size=brand.fs(27), weight=ft.FontWeight.BOLD,
+                          size=brand.fs(38), weight=ft.FontWeight.BOLD,
                           color=brand.MOON_WHITE, font_family="monospace",
-                          text_align=ft.TextAlign.CENTER,
+                          text_align=ft.TextAlign.LEFT,
                           tooltip="Total tracked today")
-    today_label = ft.Text("today", size=brand.fs(9), color=brand.DARK_MUTED,
-                          text_align=ft.TextAlign.CENTER)
-    timer_block = ft.Column([timer_label, today_label], spacing=brand.px(1),
-                            tight=True,
-                            horizontal_alignment=ft.CrossAxisAlignment.CENTER)
-    pom_label = ft.Text("", size=brand.fs(18), font_family="monospace",
-                        color=brand.DARK_MUTED, text_align=ft.TextAlign.CENTER,
+    today_label = ft.Text("today", size=brand.fs(14), color=brand.DARK_MUTED,
+                          text_align=ft.TextAlign.LEFT)
+    pom_label = ft.Text("", size=brand.fs(15), font_family="monospace",
+                        color=brand.DARK_MUTED, text_align=ft.TextAlign.RIGHT,
                         tooltip="Click to start or stop the pomodoro")
     pomodoro_line = ft.Container(
         content=pom_label,
-        padding=ft.Padding.symmetric(horizontal=brand.px(8), vertical=brand.px(1)),
-        border_radius=brand.px(8),
+        padding=ft.Padding.symmetric(horizontal=brand.px(6), vertical=brand.px(1)),
+        border_radius=brand.px(6),
         visible=clock_on(),
         animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
     )
-    status_dot = ft.Container(width=brand.px(10), height=brand.px(10),
-                              border_radius=brand.px(5), bgcolor=ft.Colors.GREY)
-    status_text = ft.Text("Stopped", color=brand.MOON_WHITE, size=brand.fs(12))
-    sync_text = ft.Text("", size=brand.fs(11), color=brand.DARK_MUTED,
-                        text_align=ft.TextAlign.CENTER)
-    sync_label = ft.Text("Sync on", size=brand.fs(11), color=brand.MOON_WHITE)
-    sync_btn = ft.Container(content=sync_label,
-                            padding=ft.Padding.symmetric(horizontal=brand.px(7), vertical=brand.px(3)),
-                            border_radius=brand.px(8), bgcolor=brand.ACCENT_SKY)
-    _hdr_icon = dict(
-        icon_color=brand.MOON_WHITE,
-        icon_size=brand.px(18),
-        style=ft.ButtonStyle(padding=brand.px(4)),
-        size_constraints=ft.BoxConstraints(
-            min_width=brand.px(30), min_height=brand.px(30),
-            max_width=brand.px(34), max_height=brand.px(34)),
-    )
-    theme_btn = ft.IconButton(icon=ft.Icons.DARK_MODE, tooltip="Toggle light / dark",
-                              **_hdr_icon)
-    lock_btn = ft.IconButton(icon=ft.Icons.LOCK_OPEN,
-                             tooltip="Ultra focus: block the screen on breaks",
-                             **_hdr_icon)
-    gear_btn = ft.IconButton(icon=ft.Icons.SETTINGS, tooltip="Settings",
-                             **_hdr_icon)
-    debug_btn = ft.IconButton(icon=ft.Icons.BUG_REPORT, tooltip="Debug: API log + manual send",
-                              **_hdr_icon)
-    team_btn = ft.IconButton(icon=ft.Icons.GROUPS, tooltip="Team: who is working now",
-                             **_hdr_icon)
-    # Row 2: moon + timer + status share one line (was three stacked rows).
-    header_hero = ft.Row(
-        [header_moon, timer_block,
-         ft.Row([status_dot, status_text], spacing=brand.px(5),
-                alignment=ft.MainAxisAlignment.CENTER)],
-        alignment=ft.MainAxisAlignment.CENTER, spacing=brand.px(8),
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    status_dot = ft.Container(width=brand.px(7), height=brand.px(7),
+                              border_radius=brand.px(4), bgcolor=ft.Colors.GREY)
+    status_text = ft.Text("Stopped", color=brand.DARK_MUTED, size=brand.fs(14))
+    sync_text = ft.Text("", size=brand.fs(14), color=brand.DARK_MUTED,
+                        text_align=ft.TextAlign.RIGHT)
+    rule = ft.Container(height=1, bgcolor=brand.NIGHT_STAR,
+                        animate=ft.Animation(250, ft.AnimationCurve.EASE_OUT))
+
+    gear_item = ft.PopupMenuItem(content="Settings", icon=ft.Icons.SETTINGS)
+    debug_item = ft.PopupMenuItem(content="Debug", icon=ft.Icons.BUG_REPORT)
+    team_item = ft.PopupMenuItem(content="Team", icon=ft.Icons.GROUPS)
+    sync_item = ft.PopupMenuItem(content="Sync on", icon=ft.Icons.SYNC)
+    lock_item = ft.PopupMenuItem(content="Ultra focus", icon=ft.Icons.LOCK_OPEN,
+                                 tooltip="Ultra focus: block the screen on breaks")
+    theme_item = ft.PopupMenuItem(content="Light / dark", icon=ft.Icons.DARK_MODE)
+    menu_btn = ft.PopupMenuButton(
+        icon=ft.Icons.MORE_HORIZ, icon_color=brand.DARK_MUTED,
+        icon_size=brand.px(20), tooltip="Settings, debug, team, sync, theme",
+        padding=brand.px(2), menu_position=ft.PopupMenuPosition.UNDER,
+        items=[gear_item, debug_item, team_item, sync_item, lock_item, theme_item],
     )
     header = ft.Container(
-        bgcolor=brand.NIGHT_SKY, border_radius=brand.px(16), padding=brand.px(12),
+        bgcolor=brand.NIGHT_SKY,
+        padding=ft.Padding.symmetric(horizontal=brand.px(12), vertical=brand.px(10)),
         content=ft.Column([
-            ft.Row([ft.Row([gear_btn, debug_btn, team_btn], spacing=0), stars,
-                    ft.Row([sync_btn, lock_btn, theme_btn], spacing=0)],
-                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-            header_hero,
-            pomodoro_line,
-            sync_text,
-        ], spacing=brand.px(3), horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row(
+                [ft.Text("Track Me…", size=brand.fs(14), color=brand.DARK_MUTED),
+                 ft.Row([sync_text, menu_btn], spacing=brand.px(4),
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER)],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([timer_label, header_moon], spacing=brand.px(8),
+                   vertical_alignment=ft.CrossAxisAlignment.END),
+            ft.Row([today_label, pomodoro_line],
+                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                   vertical_alignment=ft.CrossAxisAlignment.END),
+            rule,
+            ft.Row([status_dot, status_text], spacing=brand.px(5),
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=brand.px(4), horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
     )
 
     # --- Eclipse toggle (C): sliding moon knob on a pill track ---
@@ -459,7 +448,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                          border=ft.Border.all(1, ft.Colors.OUTLINE),
                          content=ft.Stack([caption_box, knob]))
 
-    settings_hint = ft.Text("Settings incomplete — open ⚙ to finish setup.",
+    settings_hint = ft.Text("Settings incomplete — open ⋯ to finish setup.",
                             size=brand.fs(12), visible=False, color=ft.Colors.AMBER)
     history_label = ft.Text("Last tracked times", size=brand.fs(14))
     history_divider = ft.Divider()
@@ -484,24 +473,29 @@ def main(page: ft.Page, data_dir=None) -> None:
         set_hint(bool(store.validate_settings(current_settings())))
 
     def refresh_sync_status() -> None:
-        """Pending count + last-sync status (reads ledger, no extra thread)."""
+        """Pending / failure only: silence is the healthy state."""
         try:
-            c = store.pending_counts(con)
-            total = brand.pending_total(c)
+            total = brand.pending_total(store.pending_counts(con))
             if not state["sync_control"].is_enabled():
-                sync_text.value = brand.paused_label(total)
+                sync_text.value = f"paused · {total} pending" if total else "paused"
+                sync_text.color = brand.DARK_MUTED
+                sync_text.tooltip = None
                 return
             last = store.last_sync(con)
             err = last[6] if last else None
             st = brand.sync_state(total, err)
             if st == "pending":
-                sync_text.value = f"{brand.MOON_PENDING} {total} pending"
+                sync_text.value = f"{total} pending"
+                sync_text.color = brand.DARK_MUTED
+                sync_text.tooltip = None
             elif st == "failed":
-                sync_text.value = f"⚠ last sync failed: {(err or '')[:60]}"
-            elif st == "synced":
-                sync_text.value = f"{brand.MOON_SYNCED} synced"
+                sync_text.value = "sync failed"
+                sync_text.color = ft.Colors.AMBER
+                sync_text.tooltip = (err or "")[:120]
             else:
                 sync_text.value = ""
+                sync_text.color = brand.DARK_MUTED
+                sync_text.tooltip = None
         except Exception:
             sync_text.value = ""
 
@@ -520,11 +514,12 @@ def main(page: ft.Page, data_dir=None) -> None:
                 "idle": ft.Colors.GREY_700}[view["tone"]]
         knob.bgcolor = tone
         status_dot.bgcolor = tone
-        status_text.value = ("Stopped" if view["tone"] == "idle"
-                             else f"● {view['status']}")
+        status_text.value = ("Stopped" if view["tone"] == "idle" else view["status"])
+        rule.bgcolor = {"focus": brand.ACCENT_SKY, "break": ft.Colors.AMBER}.get(
+            view["tone"], brand.NIGHT_STAR)
         if forced():
             status_dot.bgcolor = brand.ACCENT_SKY
-            status_text.value = "● Bg Recording"
+            status_text.value = "Bg Recording"
         toggle_caption.value = view["caption"]
         toggle_caption.tooltip = view["tooltip"]
         if kind == "focus":
@@ -548,8 +543,8 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     def refresh_sync_control() -> None:
         enabled = state["sync_control"].is_enabled()
-        sync_label.value = "Sync on" if enabled else "Sync paused"
-        sync_btn.bgcolor = brand.ACCENT_SKY if enabled else ft.Colors.GREY_700
+        sync_item.content = "Sync on" if enabled else "Sync paused"
+        sync_item.icon = ft.Icons.SYNC if enabled else ft.Icons.SYNC_DISABLED
 
     def on_toggle_sync(_=None) -> None:
         if forced():
@@ -558,6 +553,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         control = state["sync_control"]
         control.set_enabled(not control.is_enabled())
         refresh_sync_control()
+        refresh_sync_status()
         try:
             page.update()
         except Exception:
@@ -606,11 +602,10 @@ def main(page: ft.Page, data_dir=None) -> None:
     token_state = {"editing": True}
 
     def refresh_lock() -> None:
-        """Header lock: amber while on, and present only while the clock is on."""
+        """Ultra focus: present only while the clock is on."""
         on = ultra_focus()
-        lock_btn.icon = ft.Icons.LOCK if on else ft.Icons.LOCK_OPEN
-        lock_btn.icon_color = ft.Colors.AMBER if on else brand.MOON_WHITE
-        lock_btn.visible = clock_on()
+        lock_item.icon = ft.Icons.LOCK if on else ft.Icons.LOCK_OPEN
+        lock_item.visible = clock_on()
 
     def on_toggle_ultra(_=None) -> None:
         """Flip Ultra focus from the header; the settings screen needs no Save."""
@@ -632,7 +627,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         except Exception:
             pass
 
-    lock_btn.on_click = on_toggle_ultra
+    lock_item.on_click = on_toggle_ultra
 
     def scale_pct() -> str:
         """Stored scale as a dropdown key, snapped to the nearest preset."""
@@ -705,7 +700,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         if on == forced_state["on"]:
             return
         forced_state["on"] = on
-        sync_btn.visible = not on
+        sync_item.visible = not on
         if page.window is not None:
             # The native close is only intercepted where the tray can return:
             # pystray needs the main thread on macOS, which Flet holds.
@@ -989,7 +984,7 @@ def main(page: ft.Page, data_dir=None) -> None:
                               if scale_changed else "Saved ✓")
         page.update()
 
-    gear_btn.on_click = show_settings
+    gear_item.on_click = show_settings
     back_btn.on_click = show_home
     token_change_btn.on_click = on_token_change
     save_btn.on_click = on_save
@@ -999,13 +994,13 @@ def main(page: ft.Page, data_dir=None) -> None:
     def on_theme_toggle(_=None) -> None:
         if page.theme_mode == ft.ThemeMode.DARK:
             page.theme_mode = ft.ThemeMode.LIGHT
-            theme_btn.icon = ft.Icons.DARK_MODE
+            theme_item.icon = ft.Icons.DARK_MODE
         else:
             page.theme_mode = ft.ThemeMode.DARK
-            theme_btn.icon = ft.Icons.LIGHT_MODE
+            theme_item.icon = ft.Icons.LIGHT_MODE
         page.update()
 
-    theme_btn.on_click = on_theme_toggle
+    theme_item.on_click = on_theme_toggle
 
     # --- Debug view: manual actions + live API log (session-only ring) ---
     debug_log = ft.ListView(expand=True, spacing=brand.px(2))
@@ -1178,7 +1173,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             pass
 
     debug_back_btn.on_click = show_home
-    debug_btn.on_click = show_debug
+    debug_item.on_click = show_debug
     shot_btn.on_click = on_shot
     sess_btn.on_click = on_send_sessions
     act_btn.on_click = on_send_activities
@@ -1483,7 +1478,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         if state["running"]:
             return
         if not forced() and store.validate_settings(current_settings()):
-            status_text.value = "Set up settings first (⚙)"
+            status_text.value = "Set up settings first (⋯ menu)"
             show_settings()
             return
         ts = _now()
@@ -1533,7 +1528,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             on_pomodoro_click()
 
     track.on_click = on_pillar
-    sync_btn.on_click = on_toggle_sync
+    sync_item.on_click = on_toggle_sync
 
     def on_tick(tick: int) -> None:
         # ponytail: single UI-update point on the page event loop (Flet 1.x
@@ -1640,7 +1635,7 @@ def main(page: ft.Page, data_dir=None) -> None:
             try:
                 last = store.last_sync(con)
                 if last and last[6] and ("http 401" in last[6] or "http 403" in last[6]):
-                    settings_hint.value = "Sync unauthorized — check settings (⚙)."
+                    settings_hint.value = "Sync unauthorized — check settings (⋯ menu)."
                     set_hint(True)
             except Exception:
                 pass
@@ -1738,7 +1733,7 @@ def main(page: ft.Page, data_dir=None) -> None:
     team_view.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
     team_view.scroll = ft.ScrollMode.ADAPTIVE
     team_view.expand = True
-    team_btn.on_click = show_team
+    team_item.on_click = show_team
     team_back_btn.on_click = show_home
     page.add(home_view, settings_view, debug_view, team_view)
 
