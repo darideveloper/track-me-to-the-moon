@@ -186,6 +186,11 @@ def clock_view(running: bool, phase: str, last_event: str | None = None,
             "tooltip": brand.LAUNCH_TOOLTIP, "status": "Stopped", "tone": "idle"}
 
 
+def counters_swapped(phase: str) -> bool:
+    """Hero shows the countdown only while a phase runs; idle keeps the day total."""
+    return phase in (pomodoro.FOCUS, pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK)
+
+
 def phase_end_plan(event: str | None, ultra_focus: bool, clock_on: bool,
                    auto_break: bool = True, auto_focus: bool = False) -> dict:
     """What a phase end does by itself: the next phase, and whether it takes the screen.
@@ -409,6 +414,13 @@ def main(page: ft.Page, data_dir=None) -> None:
         padding=brand.px(2), menu_position=ft.PopupMenuPosition.UNDER,
         items=[gear_item, debug_item, team_item, sync_item, lock_item, theme_item],
     )
+    hero_row = ft.Row([timer_label, header_moon], spacing=brand.px(8),
+                      vertical_alignment=ft.CrossAxisAlignment.END)
+    today_row = ft.Row([], spacing=brand.px(5),
+                       vertical_alignment=ft.CrossAxisAlignment.END)
+    sub_row = ft.Row([today_label, pomodoro_line],
+                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                     vertical_alignment=ft.CrossAxisAlignment.END)
     header = ft.Container(
         bgcolor=brand.NIGHT_SKY,
         padding=ft.Padding.symmetric(horizontal=brand.px(12), vertical=brand.px(10)),
@@ -419,11 +431,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                         vertical_alignment=ft.CrossAxisAlignment.CENTER)],
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Row([timer_label, header_moon], spacing=brand.px(8),
-                   vertical_alignment=ft.CrossAxisAlignment.END),
-            ft.Row([today_label, pomodoro_line],
-                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                   vertical_alignment=ft.CrossAxisAlignment.END),
+            hero_row,
+            sub_row,
             rule,
             ft.Row([status_dot, status_text], spacing=brand.px(5),
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -499,10 +508,54 @@ def main(page: ft.Page, data_dir=None) -> None:
         except Exception:
             sync_text.value = ""
 
+    placed = {"swapped": False}
+
+    def place_counters(swapped: bool) -> None:
+        """Hero slot for the countdown or the day total; restyle both for their slot.
+
+        `pomodoro_line` keeps its container (padding/radius dropped as hero), so
+        the phase-end flash still has a surface to tint.
+        """
+        if placed["swapped"] == swapped:
+            return
+        placed["swapped"] = swapped
+        if swapped:
+            hero_row.controls = [pomodoro_line, header_moon]
+            today_row.controls = [today_label, timer_label]
+            sub_row.controls = [today_row]
+            sub_row.alignment = ft.MainAxisAlignment.END
+            pom_label.size = brand.fs(38)
+            pom_label.weight = ft.FontWeight.BOLD
+            pom_label.text_align = ft.TextAlign.LEFT
+            pomodoro_line.padding = ft.Padding.symmetric(
+                horizontal=brand.px(0), vertical=brand.px(0))
+            pomodoro_line.border_radius = brand.px(0)
+            timer_label.size = brand.fs(15)
+            timer_label.weight = None
+            timer_label.text_align = ft.TextAlign.RIGHT
+            timer_label.color = brand.DARK_MUTED
+            today_label.text_align = ft.TextAlign.RIGHT
+        else:
+            hero_row.controls = [timer_label, header_moon]
+            sub_row.controls = [today_label, pomodoro_line]
+            sub_row.alignment = ft.MainAxisAlignment.SPACE_BETWEEN
+            timer_label.size = brand.fs(38)
+            timer_label.weight = ft.FontWeight.BOLD
+            timer_label.text_align = ft.TextAlign.LEFT
+            timer_label.color = brand.MOON_WHITE
+            pom_label.size = brand.fs(15)
+            pom_label.weight = None
+            pom_label.text_align = ft.TextAlign.RIGHT
+            pomodoro_line.padding = ft.Padding.symmetric(
+                horizontal=brand.px(6), vertical=brand.px(1))
+            pomodoro_line.border_radius = brand.px(6)
+            today_label.text_align = ft.TextAlign.LEFT
+
     def refresh_clock() -> None:
         """Single render for the cycle: header, pill, line and music."""
         view = clock_view(state["running"], pom.phase, pom.last_event, clock_on())
         kind = view["kind"]
+        place_counters(counters_swapped(pom.phase))
         header_moon.value = brand.header_moon(state["running"])
         knob_label.value = brand.header_moon(state["running"])
         flipped = ft.Rotate(math.pi) if kind == "break" else None
@@ -960,6 +1013,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         pom.configure(values["pomodoro_focus_sec"], values["pomodoro_short_break_sec"],
                       values["pomodoro_long_break_sec"], values["pomodoro_long_break_every"])
         pomodoro_line.visible = clock_on()
+        if not clock_on():
+            place_counters(False)
         if not clock_on() and pom.phase != pomodoro.IDLE:
             pom.stop()  # a hidden line may not leave a phase counting
             stop_break_overlay()  # nor a locked screen behind a clock that is off

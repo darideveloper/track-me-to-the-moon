@@ -39,3 +39,10 @@ def test_an_idle_cycle_always_offers_the_next_focus():
 
     assert view["kind"] == "idle"
     assert view["caption"] == brand.LAUNCH_LABEL
+
+
+def test_counters_swap_only_while_a_phase_runs():
+    assert ui.counters_swapped(pomodoro.FOCUS)
+    assert ui.counters_swapped(pomodoro.SHORT_BREAK)
+    assert ui.counters_swapped(pomodoro.LONG_BREAK)
+    assert not ui.counters_swapped(pomodoro.IDLE)
