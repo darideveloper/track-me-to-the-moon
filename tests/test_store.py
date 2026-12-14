@@ -40,6 +40,19 @@ def test_session_roundtrip(tmp_path):
     con.close()
 
 
+def test_reconnect_does_not_requeue_uploaded_sessions(tmp_path):
+    db = tmp_path / "t.db"
+    con = store.connect(db)
+    sid = store.start_session(con, "2026-01-01T09:00:00+00:00")
+    store.end_session(con, sid, "2026-01-01T10:00:00+00:00")
+    store.mark_uploaded(con, "sessions", [sid])
+    con.close()
+    con = store.connect(db)  # app restart: the outbox must stay drained
+    assert store.pending_sessions(con) == []
+    assert store.pending_counts(con)["sessions"] == 0
+    con.close()
+
+
 def test_list_sessions_newest_first(tmp_path):
     con = store.connect(tmp_path / "t.db")
     s1 = store.start_session(con, "2026-01-01T09:00:00+00:00")

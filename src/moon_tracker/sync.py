@@ -27,6 +27,7 @@ class SyncControl:
         self._enabled.set()
         self._wake = threading.Event()
         self._drain_now = threading.Event()
+        self._drain_now.set()  # startup: drain leftovers now, not a tick later
 
     def is_enabled(self) -> bool:
         return self._enabled.is_set()

@@ -73,14 +73,6 @@ def _migrate(con: sqlite3.Connection) -> None:
             """
         )
         con.executescript(INDEXES)
-        try:
-            # Backfill: sessions closed after a mid-run tick were marked
-            # uploaded=1 with ended_at set, so close flush never resent them.
-            con.execute(
-                "UPDATE sessions SET uploaded=0 WHERE uploaded=1 AND ended_at IS NOT NULL"
-            )
-        except Exception:
-            pass
         con.commit()
 
 

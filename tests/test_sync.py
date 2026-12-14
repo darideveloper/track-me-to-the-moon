@@ -89,6 +89,11 @@ def test_sync_control_defaults_enabled_and_pauses_scheduled_drain():
     assert control.wait_for_drain(stop, 0) is False
 
 
+def test_sync_control_requests_a_drain_on_start():
+    control = sync.SyncControl()
+    assert control.wait_for_drain(threading.Event(), 600) is True
+
+
 def test_sync_control_resume_wakes_waiter_immediately():
     control = sync.SyncControl()
     stop = threading.Event()
