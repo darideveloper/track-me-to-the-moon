@@ -32,3 +32,6 @@ Shipped: a break screen whose client dies at startup (GL resize race) exits (4) 
 
 ## break-screen-natural-expiry — 2026-12-13
 Shipped: break screens now open on every break — spawn state clears when a break ends naturally (long break included), a skipped spawn logs instead of vanishing, and user exits name their source (button/Esc/orphan) — `915f1c3` on main, 38 break/pomodoro tests green plus a 4-cycle drive, self-review pass · local — prod unproven; p5 manual-confirmed by you with live log labels, no screenshot.
+
+## pomodoro-hero-swap — 2026-12-14
+Shipped: the pomodoro countdown takes the hero slot while a focus or break runs and today's total drops to the small line as `today <total>` — `15525ea` on main, 257 tests green, self-review pass · local — prod unproven, screenshots p2/p3.

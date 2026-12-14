@@ -90,6 +90,7 @@ in git history at commit `0b7c971` (`git show 0b7c971:openspec/specs/<domain>/sp
 - **Clock-off gate** — With `pomodoro_clock` off, the settings screen SHALL hide the four duration fields and their hint, SHALL disable the sound and flash switches with a muted note, and SHALL save without validating or persisting the hidden values.
 - **One control for the cycle** — With `pomodoro_clock` on (default) the moon switch and the countdown line SHALL perform the same action, the knob SHALL rest left when idle and right through both a break and a focus, its moon turning half a turn while the break runs, and the caption SHALL name the next step (`Tap to Launch`, `Tap to Land`, `Tap to end break`); with it off the countdown line SHALL be hidden, the height budget SHALL drop by the line, and the switch SHALL be a plain tracking toggle.
 - **Phase-end cue** — A phase end SHALL play a generated two-note chime (falling for a focus, rising for a break), pulse the countdown line and cycle the header moon for about 1.3 s, and show a six-second snack with an icon; `pomodoro_sound` and `pomodoro_flash` SHALL silence only their own layer.
+- **Hero swap** — While a focus or break phase runs, the countdown SHALL take the hero slot at display size and today's total SHALL drop to the small line as `today <total>`; in every other state the total SHALL stay hero, and turning `pomodoro_clock` off SHALL restore it.
 
 ## music
 
