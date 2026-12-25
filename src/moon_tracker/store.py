@@ -100,6 +100,38 @@ def start_session(con: sqlite3.Connection, ts: str) -> int:
         return sid
 
 
+def close_stale_sessions(con: sqlite3.Connection) -> int:
+    """End sessions left open by a previous run at their last evidence.
+
+    An orphan's true end is unknowable; the latest activity/screenshot
+    timestamp is the last moment it was provably recording (its start when
+    it has none). Never `now`: that is what inflated the next day's total.
+    Returns how many sessions were closed.
+    """
+    with _LOCK:
+        rows = con.execute(
+            "SELECT id, started_at FROM sessions WHERE ended_at IS NULL"
+        ).fetchall()
+        closed = 0
+        for sid, started in rows:
+            stamps = [started]
+            for table in ("activities", "screenshots"):
+                row = con.execute(
+                    f"SELECT MAX(ts) FROM {table} WHERE session_id=?", (sid,)
+                ).fetchone()
+                if row and row[0]:
+                    stamps.append(row[0])
+            ended = max(stamps, key=datetime.fromisoformat)
+            con.execute(
+                "UPDATE sessions SET ended_at=?, uploaded=0"
+                " WHERE id=? AND ended_at IS NULL",
+                (ended, sid),
+            )
+            closed += 1
+        con.commit()
+        return closed
+
+
 def end_session(con: sqlite3.Connection, sid: int, ts: str) -> None:
     with _LOCK:
         con.execute("UPDATE sessions SET ended_at=?, uploaded=0 WHERE id=?", (ts, sid))

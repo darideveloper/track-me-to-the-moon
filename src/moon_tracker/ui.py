@@ -339,6 +339,7 @@ def main(page: ft.Page, data_dir=None) -> None:
 
     metrics = layout_metrics(clock_on())
     con = store.connect(ddir / "tracker.db")
+    store.close_stale_sessions(con)  # orphans from a previous run must not count today
     state = {"running": False, "sid": None, "sync_control": sync.SyncControl()}
     pom = pomodoro.Pomodoro(
         focus_sec=cfg.get("pomodoro_focus_sec", pomodoro.DEFAULT_FOCUS_SEC),

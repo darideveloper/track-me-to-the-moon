@@ -28,6 +28,52 @@ def test_worked_seconds_today_clips_at_midnight(tmp_path):
     con.close()
 
 
+def test_close_stale_sessions_ends_orphan_at_last_activity(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    local_midnight = datetime(2026, 7, 10)  # naive = local wall time, a DST-free day
+    now = local_midnight.replace(hour=12).astimezone(timezone.utc)
+
+    def at(hours: int, minutes: int = 0, days: int = 0) -> str:
+        stamp = local_midnight + timedelta(days=days, hours=hours, minutes=minutes)
+        return stamp.astimezone(timezone.utc).isoformat()
+
+    # orphan from yesterday, last evidenced 23:47 yesterday, never landed
+    cur = con.execute("INSERT INTO sessions(started_at) VALUES (?)", (at(23, 38, days=-1),))
+    orphan = cur.lastrowid
+    con.execute("INSERT INTO activities(session_id, ts, app, title) VALUES (?,?,?,?)",
+                (orphan, at(23, 41, days=-1), "Code", "x"))
+    con.execute("INSERT INTO activities(session_id, ts, app, title) VALUES (?,?,?,?)",
+                (orphan, at(23, 47, days=-1), "Code", "y"))
+    # a closed session today must stay untouched
+    cur = con.execute("INSERT INTO sessions(started_at, ended_at) VALUES (?,?)",
+                      (at(8), at(8, 30)))
+    closed = cur.lastrowid
+    con.commit()
+
+    assert store.close_stale_sessions(con) == 1
+    assert con.execute("SELECT ended_at FROM sessions WHERE id=?",
+                       (orphan,)).fetchone()[0] == at(23, 47, days=-1)
+    assert con.execute("SELECT ended_at FROM sessions WHERE id=?",
+                       (closed,)).fetchone()[0] == at(8, 30)
+    # the orphan no longer inflates today: only the closed 30 minutes count
+    assert store.worked_seconds_today(con, now) == 30 * 60
+    assert store.close_stale_sessions(con) == 0  # idempotent
+    con.close()
+
+
+def test_close_stale_sessions_no_evidence_ends_at_start(tmp_path):
+    con = store.connect(tmp_path / "t.db")
+    cur = con.execute("INSERT INTO sessions(started_at) VALUES (?)",
+                      ("2026-01-01T09:00:00+00:00",))
+    sid = cur.lastrowid
+    con.commit()
+
+    assert store.close_stale_sessions(con) == 1
+    assert con.execute("SELECT ended_at FROM sessions WHERE id=?",
+                       (sid,)).fetchone()[0] == "2026-01-01T09:00:00+00:00"
+    con.close()
+
+
 def test_session_roundtrip(tmp_path):
     con = store.connect(tmp_path / "t.db")
     sid = store.start_session(con, "2026-01-01T00:00:00+00:00")
