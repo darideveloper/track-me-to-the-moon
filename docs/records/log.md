@@ -35,3 +35,6 @@ Shipped: break screens now open on every break — spawn state clears when a bre
 
 ## pomodoro-hero-swap — 2026-12-14
 Shipped: the pomodoro countdown takes the hero slot while a focus or break runs and today's total drops to the small line as `today <total>` — `15525ea` on main, 257 tests green, self-review pass · local — prod unproven, screenshots p2/p3.
+
+## stale-session-sweep — 2026-12-25
+Shipped: startup closes previous-run orphan sessions at their last activity/screenshot timestamp so a stale open session never counts toward today's total — `272ed9f` on daridev, 259 tests green, self-review pass · local — prod unproven, session 425 corrected in prod and local DBs.
