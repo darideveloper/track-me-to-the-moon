@@ -23,7 +23,7 @@ import time
 
 import flet as ft
 
-from . import brand, focuslock
+from . import brand, config, focuslock
 
 TITLE = "Track Me to the Moon — break"
 EXIT_EXPIRED = 0
@@ -55,6 +55,37 @@ def next_line(focus_sec: int, index: int, every: int) -> str:
     """What comes after this break, in the same words the header uses."""
     minutes, seconds = divmod(max(0, int(focus_sec)), 60)
     return f"Next: focus {minutes:02d}:{seconds:02d} · focus {index} of {every}"
+
+
+def outcome_line(auto_focus: bool) -> str:
+    """How this break ends, in the words the switch controls."""
+    return ("Break ends → focus starts on its own" if auto_focus
+            else "Break ends → waits for your Launch")
+
+
+def set_auto_focus(on: bool) -> bool:
+    """Persist pomodoro_auto_focus from a break screen; False when not saved.
+
+    The base is a strict load (retrying a torn read from a sibling screen's
+    write), never defaults, so flipping the switch cannot clobber the rest
+    of the config the tracker is running on.
+    """
+    cfg = None
+    for _attempt in range(5):
+        cfg = config.load_strict()
+        if cfg is not None:
+            break
+        time.sleep(0.02)
+    if cfg is None:
+        return False
+    new_cfg, changed = config.merge(cfg, {"pomodoro_auto_focus": bool(on)})
+    if not changed:
+        return True
+    try:
+        config.save(new_cfg)
+    except Exception:
+        return False
+    return True
 
 
 def _cleanup_client(handle=None) -> None:
@@ -110,11 +141,59 @@ def apply_chrome(page, platform: str = sys.platform) -> None:
 
 
 def run(until: float, phase: str, focus_sec: int, index: int, every: int,
-        today: str, rect: dict, primary: bool = False) -> None:
+        today: str, rect: dict, primary: bool = False,
+        auto_focus: bool = False) -> None:
     def main(page: ft.Page) -> None:
         page.title = TITLE
         page.bgcolor = brand.NIGHT_SKY
         page.padding = 0
+
+        # The auto-start switch: every screen shows it and writes the same
+        # config key; watch() below adopts a sibling screen's flip within a
+        # tick, and the tracker adopts it the same way (ui.reload_cfg_if_changed).
+        auto_state = {"auto": bool(auto_focus), "stamp": config.stamp()}
+        outcome = ft.Text(outcome_line(auto_focus), size=brand.fs(14),
+                          color=brand.DARK_MUTED)
+        # Label as plain text (a Switch label renders in the theme's dark
+        # ink on this night-sky page and vanishes) and the switch alone on
+        # its own centered row, so the knob sits on the screen's center axis
+        # with every other line in the column.
+        auto_label = ft.Text("Start the next focus automatically",
+                             size=brand.fs(16), color=brand.MOON_WHITE,
+                             text_align=ft.TextAlign.CENTER)
+        auto_sw = ft.Switch(value=bool(auto_focus))
+        auto_row = ft.Row([auto_sw], alignment=ft.MainAxisAlignment.CENTER,
+                          vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                          spacing=0, tight=True)
+
+        def on_auto_change(_e=None) -> None:
+            on = bool(auto_sw.value)
+            if set_auto_focus(on):
+                auto_state.update({"auto": on, "stamp": config.stamp()})
+                outcome.value = outcome_line(on)
+            else:  # not saved: fall back to the value the config still holds
+                auto_sw.value = auto_state["auto"]
+                outcome.value = "Not saved — change it in Settings"
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        auto_sw.on_change = on_auto_change
+
+        def watch_config() -> None:
+            stamp = config.stamp()
+            if stamp is None or stamp == auto_state["stamp"]:
+                return
+            fresh = config.load_strict()
+            if fresh is None:  # mid-write by a sibling: retry next tick
+                return
+            auto_state["stamp"] = stamp
+            on = bool(fresh.get("pomodoro_auto_focus", False))
+            if on != auto_state["auto"]:
+                auto_state["auto"] = on
+                auto_sw.value = on
+                outcome.value = outcome_line(on)
 
         clock = ft.Text(countdown(until, time.time()), size=brand.fs(200),
                         font_family="monospace", color=brand.ACCENT_SKY)
@@ -127,6 +206,9 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
                  ft.Text(f"today {today}", size=brand.fs(20), color=brand.MOON_WHITE),
                  ft.Text(next_line(focus_sec, index, every), size=brand.fs(14),
                          color=brand.DARK_MUTED),
+                 auto_label,
+                 auto_row,
+                 outcome,
                  ft.Container(height=brand.px(24)),
                  ft.FilledButton("End break",
                                   on_click=lambda _e: quit_screen(EXIT_USER, "End break button")),
@@ -206,13 +288,19 @@ def run(until: float, phase: str, focus_sec: int, index: int, every: int,
                     print("break screen: input lock unavailable on this display",
                           file=sys.stderr, flush=True)
 
-        page.run_task(_tick, page, clock, until, quit_screen)
+        page.run_task(_tick, page, clock, until, quit_screen, watch_config)
 
     ft.run(main)
 
 
-async def _tick(page: ft.Page, clock: ft.Text, until: float, quit_screen) -> None:
+async def _tick(page: ft.Page, clock: ft.Text, until: float, quit_screen,
+                watch=None) -> None:
     while True:
+        if watch is not None:
+            try:
+                watch()
+            except Exception:
+                pass
         clock.value = countdown(until, time.time())
         try:
             page.update()
@@ -237,6 +325,9 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--primary", action="store_true",
                     help="this monitor owns the keyboard grab (Linux)")
+    ap.add_argument("--auto-focus", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="start the next focus automatically after this break")
     return ap
 
 
@@ -247,7 +338,7 @@ def main_cli(argv: list[str] | None = None) -> int:
     rect = {"left": args.left, "top": args.top,
             "width": args.width, "height": args.height}
     run(args.until, args.phase, args.focus_sec, args.index, args.every,
-        args.today, rect, primary=args.primary)
+        args.today, rect, primary=args.primary, auto_focus=args.auto_focus)
     _cleanup_client()  # session ended on its own: the client must not outlive us
     if session_ended_early(args.until, time.time()):
         print("break screen: session ended early", file=sys.stderr, flush=True)

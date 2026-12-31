@@ -294,6 +294,10 @@ def main(page: ft.Page, data_dir=None) -> None:
     dev = not config.is_default_dir(ddir)
     label = config.short_label(ddir) if dev else ""
     cfg = config.load()
+    # Stamp of the config file as loaded; break screens flipping
+    # pomodoro_auto_focus write the same file, and reload_cfg_if_changed()
+    # adopts their flip from a moved stamp (see the ultra-focus section).
+    cfg_watch: dict = {"stamp": config.stamp()}
     brand.set_scale(cfg.get("ui_scale", brand.UI_SCALE))
 
     def clock_on() -> bool:
@@ -408,12 +412,16 @@ def main(page: ft.Page, data_dir=None) -> None:
     sync_item = ft.PopupMenuItem(content="Sync on", icon=ft.Icons.SYNC)
     lock_item = ft.PopupMenuItem(content="Ultra focus", icon=ft.Icons.LOCK_OPEN,
                                  tooltip="Ultra focus: block the screen on breaks")
+    auto_item = ft.PopupMenuItem(content="Auto-start focus off",
+                                 icon=ft.Icons.PLAY_ARROW,
+                                 tooltip="Start the next focus automatically after a break")
     theme_item = ft.PopupMenuItem(content="Light / dark", icon=ft.Icons.DARK_MODE)
     menu_btn = ft.PopupMenuButton(
         icon=ft.Icons.MORE_HORIZ, icon_color=brand.DARK_MUTED,
         icon_size=brand.px(20), tooltip="Settings, debug, team, sync, theme",
         padding=brand.px(2), menu_position=ft.PopupMenuPosition.UNDER,
-        items=[gear_item, debug_item, team_item, sync_item, lock_item, theme_item],
+        items=[gear_item, debug_item, team_item, sync_item, lock_item, auto_item,
+               theme_item],
     )
     hero_row = ft.Row([timer_label, header_moon], spacing=brand.px(8),
                       vertical_alignment=ft.CrossAxisAlignment.END)
@@ -655,11 +663,18 @@ def main(page: ft.Page, data_dir=None) -> None:
     settings_msg = ft.Text("", size=brand.fs(12))
     token_state = {"editing": True}
 
+    def refresh_auto_item() -> None:
+        """Auto-start header item: mirrors the setting, clock on only."""
+        auto_item.content = ("Auto-start focus on" if auto_focus()
+                             else "Auto-start focus off")
+        auto_item.visible = clock_on()
+
     def refresh_lock() -> None:
         """Ultra focus: present only while the clock is on."""
         on = ultra_focus()
         lock_item.icon = ft.Icons.LOCK if on else ft.Icons.LOCK_OPEN
         lock_item.visible = clock_on()
+        refresh_auto_item()
 
     def on_toggle_ultra(_=None) -> None:
         """Flip Ultra focus from the header; the settings screen needs no Save."""
@@ -682,6 +697,29 @@ def main(page: ft.Page, data_dir=None) -> None:
             pass
 
     lock_item.on_click = on_toggle_ultra
+
+    def on_toggle_auto(_=None) -> None:
+        """Flip auto-start from the header; the settings screen needs no Save."""
+        new_cfg, changed = config.merge(cfg, {"pomodoro_auto_focus": not auto_focus()})
+        if changed:
+            try:
+                config.save(new_cfg)
+                cfg.clear()
+                cfg.update(new_cfg)  # worker threads hold this dict; mutate in place
+                cfg_watch["stamp"] = config.stamp()  # our own write is not news
+            except Exception:
+                _snack(page, "Not saved (config write failed).")
+                return
+        ultra_sw.value = ultra_focus()
+        auto_break_sw.value = auto_break()
+        auto_focus_sw.value = auto_focus()
+        refresh_auto_item()
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    auto_item.on_click = on_toggle_auto
 
     def scale_pct() -> str:
         """Stored scale as a dropdown key, snapped to the nearest preset."""
@@ -724,6 +762,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         ultra_sw.value = ultra_focus()
         auto_break_sw.value = auto_break()
         auto_focus_sw.value = auto_focus()
+        refresh_auto_item()
         music_sw.value = bool(cfg.get("music_enabled", False))
         music_slider.value = round(float(cfg.get("music_volume", 0.25)) * 100)
         music_field.value = str(cfg.get("music_dir") or "")
@@ -1315,8 +1354,31 @@ def main(page: ft.Page, data_dir=None) -> None:
         """Whether a finished break starts the next focus without a tap."""
         return bool(cfg.get("pomodoro_auto_focus", False))
 
+    def reload_cfg_if_changed() -> bool:
+        """Adopt a break screen's switch flip from the config file, if any.
+
+        The screens write config.toml directly; the stamp moves on their
+        write. A torn read (a sibling mid-write) is skipped without moving
+        the stamp, so the next tick retries. Returns True when adopted.
+        """
+        stamp = config.stamp()
+        if stamp is None or stamp == cfg_watch["stamp"]:
+            return False
+        fresh = config.load_strict()
+        if fresh is None:
+            return False
+        cfg_watch["stamp"] = stamp
+        cfg.clear()
+        cfg.update(fresh)  # worker threads hold this dict; mutate in place
+        ultra_sw.value = ultra_focus()
+        auto_break_sw.value = auto_break()
+        auto_focus_sw.value = auto_focus()
+        refresh_auto_item()
+        return True
+
     def overlay_argv(until: float, rect: dict, primary: bool) -> list[str]:
         """One child's whole input: its monitor rect, never the database or settings."""
+        reload_cfg_if_changed()  # a respawn starts from the latest switch state
         try:
             today = format_hms(store.worked_seconds_today(con))
         except Exception:
@@ -1329,7 +1391,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                 "--every", str(pom.long_break_every),
                 "--today", today,
                 "--left", str(rect["left"]), "--top", str(rect["top"]),
-                "--width", str(rect["width"]), "--height", str(rect["height"])]
+                "--width", str(rect["width"]), "--height", str(rect["height"]),
+                "--auto-focus" if auto_focus() else "--no-auto-focus"]
         if primary:
             argv.append("--primary")
         return argv
@@ -1430,6 +1493,7 @@ def main(page: ft.Page, data_dir=None) -> None:
         """The break is over early: End break, Esc, a tap on the line, or a lost child."""
         if pom.phase not in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
             return
+        reload_cfg_if_changed()  # a flip in the last second still counts
         stop_break_overlay()
         if auto_focus():
             start_focus_now()
@@ -1448,6 +1512,8 @@ def main(page: ft.Page, data_dir=None) -> None:
         as does End-break pressed on any screen. Timers set this tick start
         counting next tick.
         """
+        if pom.phase in (pomodoro.SHORT_BREAK, pomodoro.LONG_BREAK):
+            reload_cfg_if_changed()
         timers = dict(overlay_state["retry"])
         for i, proc in list(overlay_state["procs"].items()):
             code = proc.poll()
@@ -1618,6 +1684,8 @@ def main(page: ft.Page, data_dir=None) -> None:
                 audio.play(sound.CUE_BREAK)
         if event:
             flash_phase_end()
+            if event == pomodoro.BREAK_DONE:
+                reload_cfg_if_changed()  # honor a last-second flip before deciding
             advance = phase_end_plan(event, ultra_focus(), clock_on(),
                                      auto_break(), auto_focus())
             if advance["start_break"]:

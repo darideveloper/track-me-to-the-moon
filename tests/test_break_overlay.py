@@ -287,7 +287,9 @@ def _app(monkeypatch, tmp_path, **overrides):
                   "set_tracks": lambda s, t, fallback=None: None})())
     cfg = dict(config.DEFAULTS)
     cfg.update({"pomodoro_ultra_focus": True, **overrides})
-    monkeypatch.setattr(ui.config, "load", lambda: dict(cfg))
+    # A real config file, not a load() stub: mid-break flip tests rewrite it
+    # the way a break screen does and expect the tracker to adopt the change.
+    config.save(cfg)
     monkeypatch.setattr(ui.store, "validate_settings", lambda s: {})
 
     clock = Clock()
@@ -325,7 +327,7 @@ def _app(monkeypatch, tmp_path, **overrides):
     page = FakePage()
     ui.main(page, data_dir=str(tmp_path / "data" / "moon-tracker"))
     return {"tick": captured["tick"], "pom": poms[0], "clock": clock,
-            "procs": procs, "argvs": argvs, "home": page.added[0]}
+            "procs": procs, "argvs": argvs, "home": page.added[0], "page": page}
 
 
 DUAL = {
@@ -611,3 +613,146 @@ def test_the_respawn_budget_resets_on_the_next_break(monkeypatch, tmp_path):
 
     assert len(app["procs"]) == 6                 # break two may retry again
     assert pom.phase == pomodoro.SHORT_BREAK
+
+
+def test_breakwin_parser_takes_auto_focus_both_ways():
+    from moon_tracker import breakwin
+
+    on = breakwin._parser().parse_args(["--until", "1", "--auto-focus"])
+    off = breakwin._parser().parse_args(["--until", "1", "--no-auto-focus"])
+    plain = breakwin._parser().parse_args(["--until", "1"])
+
+    assert on.auto_focus is True
+    assert off.auto_focus is False
+    assert plain.auto_focus is False
+
+
+def test_breakwin_outcome_line_names_both_endings():
+    from moon_tracker import breakwin
+
+    assert breakwin.outcome_line(True) == "Break ends → focus starts on its own"
+    assert breakwin.outcome_line(False) == "Break ends → waits for your Launch"
+
+
+def test_breakwin_set_auto_focus_flips_only_that_key(tmp_path, monkeypatch):
+    from moon_tracker import breakwin
+
+    path = tmp_path / "config.toml"
+    path.write_text("pomodoro_auto_focus = false\npomodoro_focus_sec = 1234\n")
+    monkeypatch.setattr(config, "config_path", lambda: path)
+
+    assert breakwin.set_auto_focus(True) is True
+
+    cfg = config.load_strict()
+    assert cfg["pomodoro_auto_focus"] is True
+    assert cfg["pomodoro_focus_sec"] == 1234
+
+
+def test_config_strict_load_never_invents_defaults(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("pomodoro_auto_focus = tru")  # a torn write, mid-line
+
+    assert config.load_strict(path) is None
+    assert config.stamp(path) is not None
+
+
+def _walk_controls(control):
+    import flet as ft
+
+    yield control
+    for attr in ("controls", "content", "items"):
+        value = getattr(control, attr, None)
+        if isinstance(value, (list, tuple)):
+            for child in value:
+                if isinstance(child, ft.Control):
+                    yield from _walk_controls(child)
+        elif isinstance(value, ft.Control):
+            yield from _walk_controls(value)
+
+
+def _auto_item(app):
+    import flet as ft
+
+    for control in _walk_controls(app["home"]):
+        if (isinstance(control, ft.PopupMenuItem)
+                and str(control.content).startswith("Auto-start focus")):
+            return control
+    raise AssertionError("no auto-start item in header menu")
+
+
+def _flip_auto(on: bool) -> None:
+    """A break screen flipping the switch: same write, same file."""
+    from moon_tracker import breakwin
+
+    assert breakwin.set_auto_focus(on) is True
+
+
+def test_spawn_argv_carries_auto_focus_on(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path, pomodoro_auto_focus=True)
+    _start_a_break(app)
+    assert "--auto-focus" in app["argvs"][0]
+    assert "--no-auto-focus" not in app["argvs"][0]
+
+
+def test_spawn_argv_carries_auto_focus_off(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)  # auto-focus defaults off
+    _start_a_break(app)
+    assert "--no-auto-focus" in app["argvs"][0]
+
+
+def test_a_mid_break_flip_on_starts_focus_at_natural_expiry(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    _start_a_break(app)
+    assert pom.phase == pomodoro.SHORT_BREAK
+
+    _flip_auto(True)  # flipped on a break screen, mid-break
+    clock.now += pom.remaining()
+    tick(2)
+
+    assert pom.phase == pomodoro.FOCUS
+
+
+def test_a_mid_break_flip_off_parks_at_natural_expiry(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path, pomodoro_auto_focus=True)
+    pom, clock, tick = app["pom"], app["clock"], app["tick"]
+    _start_a_break(app)
+
+    _flip_auto(False)
+    clock.now += pom.remaining()
+    tick(2)
+
+    assert pom.phase == pomodoro.IDLE
+
+
+def test_a_mid_break_flip_on_is_honored_by_end_break(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    pom, tick = app["pom"], app["tick"]
+    _start_a_break(app)
+
+    _flip_auto(True)
+    app["procs"][0].code = 3  # End break pressed on the screen
+    tick(2)
+
+    assert pom.phase == pomodoro.FOCUS
+
+
+def test_header_auto_toggle_persists_and_mirrors(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path)
+    item = _auto_item(app)
+
+    assert item.content == "Auto-start focus off"
+    assert item.visible
+
+    item.on_click(None)
+    assert item.content == "Auto-start focus on"
+    assert config.load_strict()["pomodoro_auto_focus"] is True
+
+    item.on_click(None)
+    assert item.content == "Auto-start focus off"
+    assert config.load_strict()["pomodoro_auto_focus"] is False
+
+
+def test_header_auto_item_hides_with_the_clock(monkeypatch, tmp_path):
+    app = _app(monkeypatch, tmp_path, pomodoro_clock=False)
+    assert not _auto_item(app).visible

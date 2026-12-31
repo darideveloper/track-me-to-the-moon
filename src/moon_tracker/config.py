@@ -181,3 +181,32 @@ def load() -> dict:
         except Exception:
             pass  # ponytail: rewrite failure never blocks startup; retried next start
     return cfg
+
+
+def load_strict(path=None) -> dict | None:
+    """The config as written on disk, or None while it cannot be read cleanly.
+
+    load() falls back to defaults on a torn read; the live watchers (the
+    tracker and the break screens re-reading while a sibling writes) must
+    never adopt those defaults, so they skip this round and retry.
+    """
+    try:
+        import tomllib
+
+        with open(Path(path) if path else config_path(), "rb") as f:
+            stored = tomllib.load(f)
+    except Exception:
+        return None
+    _migrate_keys(stored)
+    cfg = dict(DEFAULTS)
+    cfg.update(stored)
+    return cfg
+
+
+def stamp(path=None) -> tuple[int, int] | None:
+    """(mtime_ns, size) identity for load_strict watchers; None when absent."""
+    try:
+        st = (Path(path) if path else config_path()).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None

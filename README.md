@@ -111,8 +111,11 @@ pomodoro_short_break_sec = 300
 pomodoro_long_break_sec = 900
 pomodoro_long_break_every = 4
 pomodoro_clock = true
+pomodoro_auto_break = true
+pomodoro_auto_focus = false
 pomodoro_sound = true
 pomodoro_flash = true
+pomodoro_ultra_focus = false
 music_enabled = false
 music_volume = 0.25
 music_dir = ""
@@ -137,10 +140,13 @@ control, and the countdown line under the clock does exactly the same thing:
 | focus ended | left | `Tap for a break` | starts the break, nothing is recorded |
 | break | right, amber, moon turned 180° | `Tap to end break` | ends the break, back to idle |
 
-Phases never advance on their own: after a focus the switch waits for you, so
-the app never records time you did not start. A focus expiry lands the
-session, which is what keeps **break time out of your report**. Closing the
-app forgets the cycle, and nothing new is uploaded: focus time is ordinary
+Phases advance only as far as the two auto settings allow
+(`pomodoro_auto_break`, default on, and `pomodoro_auto_focus`, default
+off): with auto-break on a focus expiry starts the break, and with
+auto-focus off a finished break parks in idle until you Launch, so the app
+never records time you did not start. A focus expiry lands the session,
+which is what keeps **break time out of your report**. Closing the app
+forgets the cycle, and nothing new is uploaded: focus time is ordinary
 tracked sessions and breaks are the gaps between them.
 
 `pomodoro_clock = false` hides the countdown line and the whole cycle with it:
@@ -149,6 +155,18 @@ line's height. Durations and the phase-end cue are inert in that mode.
 
 Durations are the four `pomodoro_*` keys above, edited in minutes from the ⚙
 settings screen; changes apply from the next phase.
+
+Auto-start after a break (`pomodoro_auto_focus`) can also be flipped
+without the settings screen: the header ⋯ menu has an instant
+**Auto-start focus** toggle, and during an Ultra focus break every break
+screen shows a centered **Start the next focus automatically** switch
+with its outcome line ("Break ends → focus starts on its own" / "Break
+ends → waits for your Launch"). Flipping it mid-break — whatever monitor
+you are looking at — saves the setting at once, every screen follows
+within a tick, and the tracker honors it for that very break, whether it
+ends by countdown, End break, or Esc. Leaving the desk? Flip it off on
+the break screen and the next focus waits for your Launch instead of
+recording your empty chair.
 
 ### Phase-end cue
 
